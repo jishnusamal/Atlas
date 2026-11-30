@@ -1,0 +1,11 @@
+dist/
+node_modules/
+coverage/
+pnpm-lock.yaml
+
+.kilo/
+
+# Rust
+target/
+src-tauri/gen/
+src-tauri/target/

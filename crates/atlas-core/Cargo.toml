@@ -10,6 +10,7 @@ authors.workspace = true
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+ignore = "0.4"
 
 [lints]
 workspace = true

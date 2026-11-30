@@ -1,10 +1,17 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
 use crate::error::{AtlasError, Result};
-use crate::model::{AnalyzeOptions, LanguageStat, ProjectSummary};
+use crate::model::{
+    AnalyzeOptions, DirectoryEntry, ExclusionConfig, FileContent, LanguageStat, ProjectSummary,
+    RepoInfo,
+};
 
 /// Directory names that are never useful for a source analysis and are skipped.
 const SKIPPED_DIRECTORIES: &[&str] = &[
@@ -15,6 +22,20 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "vendor",
 ];
+
+/// Names always excluded from the navigable tree (in addition to `.gitignore`).
+const TREE_SKIP_NAMES: &[&str] = &[
+    "build",
+    "coverage",
+    "dist",
+    "node_modules",
+    "target",
+    "vendor",
+    ".git",
+];
+
+/// Default cap on bytes read from a single file in the source viewer.
+const DEFAULT_MAX_READ_BYTES: u64 = 5 * 1024 * 1024; // 5 MiB
 
 /// Analyse `root` with [`AnalyzeOptions::default`].
 pub fn analyze_directory(root: impl AsRef<Path>) -> Result<ProjectSummary> {
@@ -46,6 +67,236 @@ pub fn analyze_directory_with(
     walk.visit(&canonical, 0);
 
     Ok(walk.finish(canonical, started))
+}
+
+/// Opens a repository and returns metadata plus basic Git state.
+///
+/// Counts files, directories, and bytes across the whole tree (respecting the
+/// same skip rules as [`analyze_directory`]) and reports whether the root is a
+/// Git repository and which branch is checked out.
+pub fn open_repository(root: impl AsRef<Path>) -> Result<RepoInfo> {
+    let root = root.as_ref();
+    let metadata = fs::metadata(root).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => AtlasError::NotFound(root.to_path_buf()),
+        _ => AtlasError::io(root, error),
+    })?;
+
+    if !metadata.is_dir() {
+        return Err(AtlasError::NotADirectory(root.to_path_buf()));
+    }
+
+    let is_git_repo = crate::git::is_git_repo(root);
+    let branch = is_git_repo
+        .then_some(())
+        .and_then(|_| crate::git::current_branch(root));
+
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut walk = Walk::new(AnalyzeOptions::default());
+    walk.visit(&canonical, 0);
+
+    let name = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| root.to_string_lossy().into_owned());
+
+    Ok(RepoInfo {
+        root: root.to_string_lossy().into_owned(),
+        name,
+        is_git_repo,
+        branch,
+        file_count: walk.files,
+        directory_count: walk.directories,
+        total_bytes: walk.bytes,
+    })
+}
+
+/// Configuration for reading a single file.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadFileOptions {
+    /// Maximum number of bytes to read from the file.
+    pub max_bytes: u64,
+}
+
+impl Default for ReadFileOptions {
+    fn default() -> Self {
+        Self {
+            max_bytes: DEFAULT_MAX_READ_BYTES,
+        }
+    }
+}
+
+/// Reads a file relative to `root`, capped at `max_bytes`.
+///
+/// Files larger than `max_bytes` are truncated to the first `max_bytes` bytes
+/// and reported as truncated. Binary (non-UTF-8) files return
+/// [`AtlasError::BinaryFile`]. Unreadable files return [`AtlasError::Io`].
+pub fn read_file(
+    root: impl AsRef<Path>,
+    relative_path: impl AsRef<Path>,
+    options: ReadFileOptions,
+) -> Result<FileContent> {
+    let root = root.as_ref();
+    let relative_path = relative_path.as_ref();
+    let path = root.join(relative_path);
+
+    let metadata = fs::metadata(&path).map_err(|error| AtlasError::io(&path, error))?;
+    if !metadata.is_file() {
+        return Err(AtlasError::NotFound(path));
+    }
+
+    let size = metadata.len();
+    let limit = size.min(options.max_bytes);
+
+    let mut bytes = Vec::with_capacity(limit as usize);
+    let file = fs::File::open(&path).map_err(|error| AtlasError::io(&path, error))?;
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|error| AtlasError::io(&path, error))?;
+
+    let contents =
+        String::from_utf8(bytes).map_err(|_| AtlasError::BinaryFile { path: path.clone() })?;
+
+    Ok(FileContent {
+        path: relative_path.to_string_lossy().into_owned(),
+        language: highlight_language(relative_path).to_string(),
+        contents,
+        truncated: size > options.max_bytes,
+    })
+}
+
+/// Lists the immediate children of `relative_dir` within `root`, respecting
+/// `.gitignore` and the configured exclusions. Directories are listed before
+/// files, both sorted alphabetically.
+pub fn read_directory(
+    root: impl AsRef<Path>,
+    relative_dir: impl AsRef<Path>,
+    config: ExclusionConfig,
+) -> Result<Vec<DirectoryEntry>> {
+    let root = root.as_ref();
+    let relative_dir = relative_dir.as_ref();
+    let target = if relative_dir.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(relative_dir)
+    };
+
+    let entries = fs::read_dir(&target).map_err(|error| AtlasError::io(&target, error))?;
+
+    let walker = TreeWalker::new(root, config)?;
+    let mut result = Vec::new();
+
+    for entry in entries.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+
+        // Hidden entries are not ordinary project content.
+        if name_str.starts_with('.') {
+            continue;
+        }
+
+        let relative_path = if relative_dir.as_os_str().is_empty() {
+            name_str.to_string()
+        } else {
+            format!("{}/{}", relative_dir.to_string_lossy(), name_str)
+        };
+
+        if walker.is_skipped(&name_str, file_type.is_dir(), &relative_path) {
+            continue;
+        }
+
+        if file_type.is_dir() {
+            result.push(DirectoryEntry::Directory {
+                name: name_str.to_string(),
+                path: relative_path,
+            });
+        } else if file_type.is_file() {
+            let size = entry.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+            result.push(DirectoryEntry::File {
+                name: name_str.to_string(),
+                path: relative_path,
+                size,
+            });
+        }
+    }
+
+    result.sort_by(|a, b| {
+        let (a_dir, a_name) = entry_sort_key(a);
+        let (b_dir, b_name) = entry_sort_key(b);
+        a_dir.cmp(&b_dir).reverse().then_with(|| a_name.cmp(b_name))
+    });
+
+    Ok(result)
+}
+
+fn entry_sort_key(entry: &DirectoryEntry) -> (bool, &str) {
+    match entry {
+        DirectoryEntry::Directory { name, .. } => (true, name.as_str()),
+        DirectoryEntry::File { name, .. } => (false, name.as_str()),
+    }
+}
+
+/// Walks a single directory, applying skip rules.
+struct TreeWalker {
+    gitignore: Option<Gitignore>,
+    skip_names: std::collections::HashSet<&'static str>,
+}
+
+impl TreeWalker {
+    fn new(root: &Path, config: ExclusionConfig) -> Result<Self> {
+        let gitignore = load_gitignore(root);
+
+        let mut skip_names: std::collections::HashSet<&'static str> =
+            TREE_SKIP_NAMES.iter().copied().collect();
+        for name in config.extra_skip_names {
+            skip_names.insert(name);
+        }
+
+        Ok(Self {
+            gitignore,
+            skip_names,
+        })
+    }
+
+    fn is_skipped(&self, name: &str, is_dir: bool, relative_path: &str) -> bool {
+        if self.skip_names.contains(name) {
+            return true;
+        }
+        if let Some(gitignore) = &self.gitignore {
+            if matches!(
+                gitignore.matched(Path::new(relative_path), is_dir),
+                Match::Ignore(..)
+            ) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn load_gitignore(root: &Path) -> Option<Gitignore> {
+    let gitignore_path = root.join(".gitignore");
+    if !gitignore_path.is_file() {
+        return None;
+    }
+
+    let contents = fs::read_to_string(&gitignore_path).ok()?;
+    let mut builder = GitignoreBuilder::new(root);
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let _ = builder.add_line(None, line);
+    }
+    builder.build().ok()
 }
 
 /// Accumulated state for a single scan.
@@ -217,18 +468,58 @@ fn language_for(file_name: &str) -> &'static str {
     }
 }
 
+/// Maps a file name to a Prism language id used for syntax highlighting.
+pub fn highlight_language(file_name: &Path) -> &'static str {
+    let extension = file_name
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+
+    match extension.as_deref() {
+        Some("ts") => "typescript",
+        Some("mts" | "cts") => "typescript",
+        Some("tsx") => "tsx",
+        Some("js") => "javascript",
+        Some("mjs" | "cjs") => "javascript",
+        Some("jsx") => "jsx",
+        Some("rs") => "rust",
+        Some("py") => "python",
+        Some("go") => "go",
+        Some("java") => "java",
+        Some("kt" | "kts") => "kotlin",
+        Some("swift") => "swift",
+        Some("c" | "h") => "c",
+        Some("cc" | "cpp" | "cxx" | "hpp" | "hh") => "cpp",
+        Some("cs") => "csharp",
+        Some("rb") => "ruby",
+        Some("php") => "php",
+        Some("dart") => "dart",
+        Some("ex" | "exs") => "elixir",
+        Some("hs") => "haskell",
+        Some("lua") => "lua",
+        Some("zig") => "zig",
+        Some("vue") => "vue",
+        Some("svelte") => "svelte",
+        Some("css" | "scss" | "sass" | "less") => "css",
+        Some("html" | "htm") => "html",
+        Some("json" | "jsonc") => "json",
+        Some("toml") => "toml",
+        Some("yaml" | "yml") => "yaml",
+        Some("md" | "mdx") => "markdown",
+        Some("sh" | "bash" | "zsh" | "fish") => "bash",
+        Some("sql") => "sql",
+        _ => "text",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process;
-
     use super::*;
+    use std::fs;
 
     fn fixture(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("atlas-core-{name}-{}", process::id()));
+        let root = std::env::temp_dir().join(format!("atlas-core-{name}-{}", std::process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
@@ -319,7 +610,7 @@ mod tests {
 
     #[test]
     fn missing_path_is_reported() {
-        let root = std::env::temp_dir().join(format!("atlas-core-missing-{}", process::id()));
+        let root = std::env::temp_dir().join(format!("atlas-core-missing-{}", std::process::id()));
         let error = analyze_directory(&root).unwrap_err();
         assert!(matches!(error, AtlasError::NotFound(_)));
     }
@@ -334,5 +625,103 @@ mod tests {
         assert!(matches!(error, AtlasError::NotADirectory(_)));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_directory_lists_children_dirs_first() {
+        let root = fixture("readdir");
+        write(&root, "a.ts", "x\n");
+        write(&root, "b.ts", "y\n");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        write(&root, "sub/c.ts", "z\n");
+
+        let entries = read_directory(&root, "", ExclusionConfig::default()).unwrap();
+        let paths: Vec<_> = entries
+            .iter()
+            .map(|e| match e {
+                DirectoryEntry::Directory { path, .. } => path.clone(),
+                DirectoryEntry::File { path, .. } => path.clone(),
+            })
+            .collect();
+        assert_eq!(paths, vec!["sub", "a.ts", "b.ts"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_directory_excludes_ignored_and_skipped() {
+        let root = fixture("ignore");
+        fs::write(root.join(".gitignore"), "ignored.txt\n*.log\n").unwrap();
+        write(&root, "keep.ts", "x\n");
+        write(&root, "ignored.txt", "x\n");
+        write(&root, "debug.log", "x\n");
+        write(&root, "node_modules/dep/index.js", "x\n");
+        write(&root, ".hidden", "x\n");
+
+        let entries = read_directory(&root, "", ExclusionConfig::default()).unwrap();
+        let names: Vec<_> = entries
+            .iter()
+            .map(|e| match e {
+                DirectoryEntry::Directory { name, .. } => name.clone(),
+                DirectoryEntry::File { name, .. } => name.clone(),
+            })
+            .collect();
+        assert_eq!(names, vec!["keep.ts"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_file_returns_contents_and_language() {
+        let root = fixture("readfile");
+        write(&root, "app.ts", "const x: number = 1;\n");
+
+        let content = read_file(&root, "app.ts", ReadFileOptions::default()).unwrap();
+        assert_eq!(content.language, "typescript");
+        assert_eq!(content.contents, "const x: number = 1;\n");
+        assert!(!content.truncated);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_file_flags_truncation() {
+        let root = fixture("truncate");
+        let long = "a".repeat(100);
+        write(&root, "big.txt", &long);
+
+        let content = read_file(&root, "big.txt", ReadFileOptions { max_bytes: 10 }).unwrap();
+        assert_eq!(content.contents.len(), 10);
+        assert!(content.truncated);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_file_rejects_binary() {
+        let root = fixture("binary");
+        let path = root.join("image.png");
+        fs::write(&path, vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
+
+        let error = read_file(&root, "image.png", ReadFileOptions::default()).unwrap_err();
+        assert!(matches!(error, AtlasError::BinaryFile { .. }));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn open_repository_reports_git_state() {
+        let root = fixture("repo");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        write(&root, "a.ts", "x\n");
+
+        let info = open_repository(&root).unwrap();
+        assert!(info.is_git_repo);
+        assert_eq!(info.branch.as_deref(), Some("main"));
+        assert_eq!(info.file_count, 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn open_repository_rejects_missing_path() {
+        let root = std::env::temp_dir().join(format!("atlas-open-missing-{}", std::process::id()));
+        let error = open_repository(&root).unwrap_err();
+        assert!(matches!(error, AtlasError::NotFound(_)));
     }
 }

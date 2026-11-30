@@ -40,6 +40,9 @@ impl From<AtlasError> for CommandError {
             AtlasError::NotFound(_) => "path_not_found",
             AtlasError::NotADirectory(_) => "not_a_directory",
             AtlasError::Io { .. } => "io_error",
+            AtlasError::FileTooLarge { .. } => "file_too_large",
+            AtlasError::NotReadable { .. } => "not_readable",
+            AtlasError::BinaryFile { .. } => "binary_file",
         };
 
         Self::new(code, error.to_string())

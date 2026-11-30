@@ -59,3 +59,68 @@ pub struct ProjectSummary {
     /// Wall-clock time spent scanning, in milliseconds.
     pub duration_ms: u64,
 }
+
+/// Result of opening a repository: metadata plus basic Git state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    /// Absolute path of the repository root.
+    pub root: String,
+    /// Final path component, used as the project label.
+    pub name: String,
+    /// Whether `.git` is present (repository is a Git repository).
+    pub is_git_repo: bool,
+    /// Current branch name, or `None` when detached / not a Git repo.
+    pub branch: Option<String>,
+    /// File count across the tree.
+    pub file_count: u64,
+    /// Directory count across the tree.
+    pub directory_count: u64,
+    /// Total size in bytes of all scanned files.
+    pub total_bytes: u64,
+}
+
+/// One entry (file or directory) in the navigable tree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum DirectoryEntry {
+    /// A directory that can be expanded to list its children.
+    Directory {
+        /// Name as displayed (final path component).
+        name: String,
+        /// Relative path from the repository root.
+        path: String,
+    },
+    /// A file that can be opened in the source viewer.
+    File {
+        /// Name as displayed (final path component).
+        name: String,
+        /// Relative path from the repository root.
+        path: String,
+        /// File size in bytes.
+        size: u64,
+    },
+}
+
+/// Contents of a single read-only source file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileContent {
+    /// Relative path from the repository root.
+    pub path: String,
+    /// Detected language for syntax highlighting (e.g. `typescript` / `tsx`).
+    pub language: String,
+    /// File contents, capped at [`ReadFileOptions::max_bytes`].
+    pub contents: String,
+    /// Whether the file was truncated by the byte cap.
+    pub truncated: bool,
+}
+
+/// Configuration for what should be excluded from the tree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExclusionConfig {
+    /// Maximum number of bytes to read from a single file.
+    pub max_read_bytes: u64,
+    /// Additional directory/file name patterns to exclude (case-insensitive).
+    pub extra_skip_names: &'static [&'static str],
+}

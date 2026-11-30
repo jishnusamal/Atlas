@@ -25,6 +25,18 @@ pub enum AtlasError {
         #[source]
         source: std::io::Error,
     },
+
+    /// A file exceeds the read cap and cannot be opened in the viewer.
+    #[error("file is too large to read: {path} ({bytes} bytes)")]
+    FileTooLarge { path: PathBuf, bytes: u64 },
+
+    /// A file exists but cannot be read (permissions / encoding).
+    #[error("file is not readable: {path}")]
+    NotReadable { path: PathBuf },
+
+    /// A file is binary (not valid UTF-8) and cannot be rendered as source.
+    #[error("file is binary and cannot be displayed: {path}")]
+    BinaryFile { path: PathBuf },
 }
 
 impl AtlasError {

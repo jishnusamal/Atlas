@@ -8,6 +8,7 @@
 //! presentation concerns. It must not contain analysis logic.
 
 pub mod error;
+pub mod git;
 pub mod model;
 pub mod scanner;
 
@@ -15,5 +16,11 @@ pub mod scanner;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::{AtlasError, Result};
-pub use model::{AnalyzeOptions, LanguageStat, ProjectSummary};
-pub use scanner::analyze_directory;
+pub use model::{
+    AnalyzeOptions, DirectoryEntry, ExclusionConfig, FileContent, LanguageStat, ProjectSummary,
+    RepoInfo,
+};
+pub use scanner::{
+    ReadFileOptions, analyze_directory, analyze_directory_with, open_repository, read_directory,
+    read_file,
+};

@@ -1,8 +1,9 @@
 import type { ComponentType } from "react";
 import { Overview } from "@/app/views/Overview";
+import { Repository } from "@/app/views/Repository";
 import { Settings } from "@/app/views/Settings";
 import { Workspace } from "@/app/views/Workspace";
-import { IconFolder, IconGrid, IconSettings } from "@/components/Icon";
+import { IconBranch, IconFolder, IconGrid, IconSettings } from "@/components/Icon";
 
 export interface NavGroup {
   label: string;
@@ -17,7 +18,7 @@ export interface View {
   component: ComponentType;
 }
 
-export type ViewId = "overview" | "workspace" | "settings";
+export type ViewId = "overview" | "repository" | "workspace" | "settings";
 
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Workspace", views: ["overview", "workspace"] },
@@ -31,6 +32,13 @@ export const VIEWS: Record<ViewId, View> = {
     description: "Project status and foundation health.",
     icon: IconGrid,
     component: Overview,
+  },
+  repository: {
+    id: "repository",
+    label: "Repository",
+    description: "Browse an open local repository and read its source files.",
+    icon: IconBranch,
+    component: Repository,
   },
   workspace: {
     id: "workspace",
@@ -50,6 +58,7 @@ export const VIEWS: Record<ViewId, View> = {
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
   overview: Overview,
+  repository: Repository,
   workspace: Workspace,
   settings: Settings,
 };

@@ -1,12 +1,20 @@
-import { VIEWS, type ViewId } from "@/app/navigation";
+import { VIEWS } from "@/app/navigation";
 import { StatusBar } from "@/components/StatusBar";
 import { TopBar } from "@/components/TopBar";
 import { Sidebar } from "@/components/Sidebar";
-import { useState } from "react";
+import { AppProvider, useApp } from "@/app/AppContext";
 import "@/styles/shell.css";
 
 export function AppShell() {
-  const [activeView, setActiveView] = useState<ViewId>("overview");
+  return (
+    <AppProvider>
+      <AppShellBody />
+    </AppProvider>
+  );
+}
+
+function AppShellBody() {
+  const { activeView, setActiveView } = useApp();
 
   const view = VIEWS[activeView];
   const View = view.component;

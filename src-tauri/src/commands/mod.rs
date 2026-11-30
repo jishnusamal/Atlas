@@ -4,4 +4,5 @@
 //! [`crate::error::CommandError`]. Analysis logic belongs in the engine crate.
 
 pub mod app;
+pub mod repository;
 pub mod workspace;

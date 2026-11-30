@@ -7,7 +7,14 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
-import type { AppError, AppInfo, ProjectSummary } from "./types";
+import type {
+  AppError,
+  AppInfo,
+  DirectoryEntry,
+  FileContent,
+  ProjectSummary,
+  RepoInfo,
+} from "./types";
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: AppError };
 
@@ -53,6 +60,14 @@ export const bridge = {
   getAppInfo: () => call<AppInfo>("app_info"),
 
   analyzeWorkspace: (path: string) => call<ProjectSummary>("analyze_workspace", { path }),
+
+  openRepository: (path: string) => call<RepoInfo>("open_repository", { path }),
+
+  readDirectory: (path: string, relativeDir: string) =>
+    call<DirectoryEntry[]>("read_directory", { path, relative_dir: relativeDir }),
+
+  readFile: (path: string, relativePath: string) =>
+    call<FileContent>("read_file", { path, relative_path: relativePath }),
 
   pickDirectory: async (): Promise<ApiResult<string | null>> => {
     if (!desktopOnly()) {

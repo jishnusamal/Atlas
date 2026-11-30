@@ -83,3 +83,37 @@ export function IconChevronRight(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function IconBranch(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M21 12a9 9 0 0 1-9 9c-6 0-12-3-12-9v4a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2v-4" />
+    </svg>
+  );
+}
+
+export function IconCode(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polyline points="10 20 15 12 10 4" />
+      <polyline points="21 12 15 12 15 12" />
+      <polyline points="3 12 9 12 9 12" />
+    </svg>
+  );
+}

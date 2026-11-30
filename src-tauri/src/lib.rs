@@ -19,6 +19,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::repository::open_repository,
+            commands::repository::read_directory,
+            commands::repository::read_file,
             commands::workspace::analyze_workspace,
         ])
         .setup(|app| {

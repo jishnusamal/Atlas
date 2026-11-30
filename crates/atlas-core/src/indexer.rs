@@ -46,7 +46,7 @@ impl Indexer {
         root: &Path,
         options: IndexOptions,
         cancelled: &AtomicBool,
-        mut on_symbols: impl FnMut(&str, &[Symbol]),
+        mut on_symbols: impl FnMut(&str, &str, &[Symbol]),
         mut on_progress: impl FnMut(ProgressEvent),
     ) -> IndexResult {
         let mut files = 0usize;
@@ -98,7 +98,7 @@ impl Indexer {
         total_symbols: &mut usize,
         errors: &mut Vec<FileIndexError>,
         visited_files: &mut u64,
-        on_symbols: &mut impl FnMut(&str, &[Symbol]),
+        on_symbols: &mut impl FnMut(&str, &str, &[Symbol]),
         on_progress: &mut impl FnMut(ProgressEvent),
     ) {
         if cancelled.load(Ordering::SeqCst) {
@@ -179,7 +179,7 @@ impl Indexer {
         files: &mut usize,
         total_symbols: &mut usize,
         errors: &mut Vec<FileIndexError>,
-        on_symbols: &mut impl FnMut(&str, &[Symbol]),
+        on_symbols: &mut impl FnMut(&str, &str, &[Symbol]),
         on_progress: &mut impl FnMut(ProgressEvent),
     ) {
         let relative = path
@@ -215,7 +215,7 @@ impl Indexer {
         *files += 1;
         *total_symbols += extracted.len();
 
-        on_symbols(&relative, &extracted);
+        on_symbols(&relative, &content, &extracted);
 
         on_progress(ProgressEvent::FileIndexed {
             file_path: relative,
@@ -242,21 +242,35 @@ mod tests {
         let _ = std::fs::write(path, contents);
     }
 
-    fn index_dir(root: &std::path::Path) -> (IndexResult, Vec<(String, Vec<Symbol>)>) {
+    fn index_dir(root: &std::path::Path) -> (IndexResult, Vec<(String, String, Vec<Symbol>)>) {
         let mut indexer = Indexer::new().unwrap();
         let options = IndexOptions::default();
         let cancelled = AtomicBool::new(false);
-        let mut captured: Vec<(String, Vec<Symbol>)> = Vec::new();
+        let mut captured: Vec<(String, String, Vec<Symbol>)> = Vec::new();
         let result = indexer.index(
             root,
             options,
             &cancelled,
-            |file_path, symbols| {
-                captured.push((file_path.to_owned(), symbols.to_vec()));
+            |file_path, content, symbols| {
+                captured.push((file_path.to_owned(), content.to_owned(), symbols.to_vec()));
             },
             |_| {},
         );
         (result, captured)
+    }
+
+    #[test]
+    fn content_is_forwarded_to_callback() {
+        let root = std::env::temp_dir().join(format!("atlas-content-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        write(&root, "app.ts", "export const answer = 42;\n");
+
+        let (_result, captured) = index_dir(&root);
+        assert_eq!(captured.len(), 1);
+        let (file_path, content, _symbols) = &captured[0];
+        assert_eq!(file_path, "app.ts");
+        assert_eq!(content, "export const answer = 42;\n");
     }
 
     #[test]
@@ -282,7 +296,7 @@ mod tests {
         assert_eq!(result.status, IndexStatus::Complete);
         assert_eq!(result.files, 2);
         assert!(result.errors.is_empty());
-        let paths: Vec<&str> = captured.iter().map(|(p, _)| p.as_str()).collect();
+        let paths: Vec<&str> = captured.iter().map(|(p, _, _)| p.as_str()).collect();
         assert!(paths.contains(&"app.ts"));
         assert!(paths.contains(&"components/Button.tsx"));
         assert!(!paths.contains(&"data.json"));
@@ -290,8 +304,8 @@ mod tests {
 
         let app: Vec<&Symbol> = captured
             .iter()
-            .find(|(p, _)| p == "app.ts")
-            .map(|(_, s)| s.iter().collect())
+            .find(|(p, _, _)| p == "app.ts")
+            .map(|(_, _, s)| s.iter().collect())
             .unwrap_or_default();
         assert!(
             app.iter()
@@ -319,14 +333,14 @@ mod tests {
         assert_eq!(result.files, 2);
         // Malformed input is recovered by tree-sitter; indexing continues.
         assert!(result.errors.is_empty());
-        let paths: Vec<&str> = captured.iter().map(|(p, _)| p.as_str()).collect();
+        let paths: Vec<&str> = captured.iter().map(|(p, _, _)| p.as_str()).collect();
         assert!(paths.contains(&"good.ts"));
         assert!(paths.contains(&"bad.ts"));
 
         let good: Vec<&Symbol> = captured
             .iter()
-            .find(|(p, _)| p == "good.ts")
-            .map(|(_, s)| s.iter().collect())
+            .find(|(p, _, _)| p == "good.ts")
+            .map(|(_, _, s)| s.iter().collect())
             .unwrap_or_default();
         assert!(
             good.iter()
@@ -358,7 +372,7 @@ mod tests {
             &root,
             options,
             &cancelled,
-            |_file_path, _symbols| {
+            |_file_path, _content, _symbols| {
                 captured_files += 1;
                 if captured_files == 3 && !should_cancel {
                     should_cancel = true;

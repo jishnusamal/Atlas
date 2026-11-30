@@ -7,13 +7,16 @@ const MAX_DISPLAY_BYTES = 5 * 1024 * 1024; // 5 MiB
 interface SourceViewerProps {
   repositoryPath: string;
   relativePath: string | null;
+  line?: number;
 }
 
-export function SourceViewer({ repositoryPath, relativePath }: SourceViewerProps) {
+export function SourceViewer({ repositoryPath, relativePath, line }: SourceViewerProps) {
   const [content, setContent] = useState<FileContent | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sourceRef = useRef<HTMLPreElement | null>(null);
 
   const loadFile = useCallback(async (path: string, relative: string) => {
     abortRef.current?.abort();
@@ -22,9 +25,8 @@ export function SourceViewer({ repositoryPath, relativePath }: SourceViewerProps
 
     setError(null);
     setBusy(true);
+    setSelectedLine(null);
     try {
-      // Note: the Tauri invoke API doesn't support AbortSignal; we abort
-      // optimistically by ignoring stale results below.
       const result = await bridge.readFile(path, relative);
       if (controller.signal.aborted) return;
       if (result.ok) {
@@ -46,12 +48,20 @@ export function SourceViewer({ repositoryPath, relativePath }: SourceViewerProps
   useEffect(() => {
     setContent(null);
     setError(null);
+    setSelectedLine(null);
     if (!relativePath || !repositoryPath) return;
     loadFile(repositoryPath, relativePath);
     return () => {
       abortRef.current?.abort();
     };
   }, [repositoryPath, relativePath, loadFile]);
+
+  useEffect(() => {
+    if (line == null || !content || !sourceRef.current) return;
+    setSelectedLine(line);
+    const el = sourceRef.current.querySelector(".src-line-selected");
+    el?.scrollIntoView({ block: "center" });
+  }, [line, content]);
 
   if (!relativePath) {
     return (
@@ -80,6 +90,7 @@ export function SourceViewer({ repositoryPath, relativePath }: SourceViewerProps
 
   const language = content.language;
   const highlighted = highlight(content.contents, language);
+  const lines = highlighted.split("\n");
 
   return (
     <div className="repository-viewer">
@@ -90,7 +101,19 @@ export function SourceViewer({ repositoryPath, relativePath }: SourceViewerProps
         </div>
       )}
       <div className="source-language-badge">{language}</div>
-      <div className="repository-viewer-source" dangerouslySetInnerHTML={{ __html: highlighted }} />
+      <pre className="repository-viewer-source" ref={sourceRef}>
+        {lines.map((lineHtml, index) => {
+          const lineNumber = index + 1;
+          const isSelected = selectedLine !== null && lineNumber === selectedLine;
+          return (
+            <div
+              key={index}
+              className={`src-line${isSelected ? " src-line-selected" : ""}`}
+              dangerouslySetInnerHTML={{ __html: lineHtml }}
+            />
+          );
+        })}
+      </pre>
     </div>
   );
 }

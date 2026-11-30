@@ -10,12 +10,15 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
   AppInfo,
+  ContentHit,
   DirectoryEntry,
   FileContent,
   IndexingResultDto,
   IndexStatusRecord,
   ProjectSummary,
   RepoInfo,
+  SearchFilters,
+  SearchScope,
   SymbolRow,
 } from "./types";
 
@@ -101,4 +104,48 @@ export const bridge = {
 
   getSymbols: (path: string, relativePath?: string) =>
     call<SymbolRow[]>("get_symbols", { path, relative_path: relativePath }),
+
+  searchSymbols: (path: string, filters: SearchFilters) =>
+    call<SymbolRow[]>("search_symbols", {
+      path,
+      name: filters.name,
+      kind: filters.kind,
+      directory: filters.directory,
+      file: filters.file,
+      is_export: filters.isExport,
+      limit: filters.limit,
+    }),
+
+  searchFiles: (path: string, query: string, limit?: number) =>
+    call<string[]>("search_files", { path, query, limit }),
+
+  searchContent: (path: string, query: string, limit?: number) =>
+    call<ContentHit[]>("search_content", { path, query, limit }),
+
+  /** Unified search across symbols, files, and content. Results are tagged by scope. */
+  search: async (
+    path: string,
+    query: string,
+    scopes: SearchScope[] = ["symbols", "files", "content"],
+  ): Promise<{ symbols: SymbolRow[]; files: string[]; content: ContentHit[] }> => {
+    const [symbols, files, content] = await Promise.all([
+      scopes.includes("symbols")
+        ? bridge.searchSymbols(path, { name: query, limit: 200 })
+        : Promise.resolve({ ok: true, data: [] }),
+      scopes.includes("files")
+        ? bridge.searchFiles(path, query, 200)
+        : Promise.resolve({ ok: true, data: [] }),
+      scopes.includes("content")
+        ? bridge.searchContent(path, query, 200)
+        : Promise.resolve({ ok: true, data: [] }),
+    ]);
+    if (!symbols.ok || !files.ok || !content.ok) {
+      return { symbols: [], files: [], content: [] };
+    }
+    return {
+      symbols: symbols.data,
+      files: files.data,
+      content: content.data,
+    };
+  },
 };

@@ -99,3 +99,90 @@ describe("bridge.pickDirectory", () => {
     expect(result).toEqual({ ok: true, data: null });
   });
 });
+
+describe("bridge.searchSymbols", () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    mockIsTauri.mockReturnValue(true);
+  });
+
+  it("forwards symbol search filters to the search_symbols command", async () => {
+    mockInvoke.mockResolvedValue([]);
+
+    const result = await bridge.searchSymbols("/tmp/project", {
+      name: "add",
+      kind: "function",
+      directory: "src",
+      isExport: true,
+      limit: 50,
+    });
+
+    expect(result).toEqual({ ok: true, data: [] });
+    expect(mockInvoke).toHaveBeenCalledWith("search_symbols", {
+      path: "/tmp/project",
+      name: "add",
+      kind: "function",
+      directory: "src",
+      file: undefined,
+      is_export: true,
+      limit: 50,
+    });
+  });
+
+  it("returns not_desktop outside the Tauri runtime", async () => {
+    mockIsTauri.mockReturnValue(false);
+
+    const result = await bridge.searchSymbols("/tmp/project", { name: "add" });
+
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "not_desktop", message: expect.any(String) },
+    });
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("bridge.searchFiles", () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    mockIsTauri.mockReturnValue(true);
+  });
+
+  it("forwards the filename query to the search_files command", async () => {
+    mockInvoke.mockResolvedValue(["src/a.ts"]);
+
+    const result = await bridge.searchFiles("/tmp/project", "a.ts", 20);
+
+    expect(result).toEqual({ ok: true, data: ["src/a.ts"] });
+    expect(mockInvoke).toHaveBeenCalledWith("search_files", {
+      path: "/tmp/project",
+      query: "a.ts",
+      limit: 20,
+    });
+  });
+});
+
+describe("bridge.searchContent", () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    mockIsTauri.mockReturnValue(true);
+  });
+
+  it("forwards the content query to the search_content command", async () => {
+    mockInvoke.mockResolvedValue([
+      { filePath: "src/a.ts", snippet: "export const <mark>add</mark>", score: 0.5 },
+    ]);
+
+    const result = await bridge.searchContent("/tmp/project", "add", 20);
+
+    expect(result).toEqual({
+      ok: true,
+      data: [{ filePath: "src/a.ts", snippet: "export const <mark>add</mark>", score: 0.5 }],
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("search_content", {
+      path: "/tmp/project",
+      query: "add",
+      limit: 20,
+    });
+  });
+});

@@ -455,6 +455,16 @@
   color: var(--color-text);
 }
 
+.src-line {
+  display: block;
+}
+.src-line-selected {
+  background: rgba(91, 158, 247, 0.18);
+  border-left: 3px solid var(--color-accent);
+  margin-left: -3px;
+  padding-left: 3px;
+}
+
 /* Recent repositories list. */
 .recent-list {
   list-style: none;
@@ -502,4 +512,143 @@
 .button[small] {
   font-size: var(--text-xs);
   padding: 4px 10px;
+}
+
+/* Symbol browser. */
+.symbols-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.symbols-search-input {
+  flex: 1;
+}
+.symbols-scope-select {
+  flex: 0 0 auto;
+}
+.symbols-filters {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.symbols-filters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.symbols-filters label span {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.symbols-kind-select {
+  flex: 0 0 auto;
+  width: 150px;
+}
+.symbols-export-label {
+  gap: 10px;
+  font-size: var(--text-xs);
+}
+.symbols-export-label input {
+  margin: 0;
+}
+.symbols-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 6px;
+}
+.symbols-tab {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 4px 10px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.symbols-tab:hover {
+  color: var(--color-text);
+}
+.symbols-tab-active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+.symbols-tab-count {
+  font-weight: 400;
+  color: var(--color-text-muted);
+  padding-left: 4px;
+}
+.symbols-empty {
+  text-align: center;
+  padding: 24px;
+  color: var(--color-text-muted);
+}
+.symbols-limit {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-bottom: 8px;
+}
+.symbols-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.symbols-table th {
+  text-align: left;
+  padding: 6px 8px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.symbols-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  vertical-align: top;
+}
+.symbols-table .numeric {
+  text-align: center;
+}
+.symbols-row {
+  cursor: pointer;
+}
+.symbols-row:hover {
+  background: var(--color-surface-hover);
+}
+.symbols-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.symbols-list-item {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  cursor: pointer;
+}
+.symbols-list-item:hover {
+  background: var(--color-surface-hover);
+}
+.symbols-content-path {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+}
+.symbols-content-snippet {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+.symbols-note {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-top: 10px;
+  line-height: 1.5;
 }

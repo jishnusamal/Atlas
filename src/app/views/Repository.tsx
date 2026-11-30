@@ -5,30 +5,36 @@ import { useCallback, useEffect, useState } from "react";
 import { RepoHeader } from "@/app/views/RepoHeader";
 import { RepoTree } from "@/components/RepoTree";
 import { SourceViewer } from "@/components/SourceViewer";
+import { useApp } from "@/app/AppContext";
 
 export function Repository() {
+  const { selectedLocation, setSelectedLocation } = useApp();
   const [info, setInfo] = useState<RepoInfo | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [repositoryPath, setRepositoryPath] = useState("");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
 
-  const openRepository = useCallback(async (path: string) => {
-    setError(null);
-    setBusy(true);
-    try {
-      const result = await bridge.openRepository(path);
-      if (result.ok) {
-        setInfo(result.data);
-        setRepositoryPath(path);
-        setSelectedFile(null);
-      } else {
-        setError(result.error);
+  const openRepository = useCallback(
+    async (path: string) => {
+      setError(null);
+      setBusy(true);
+      setSelectedLocation(null);
+      try {
+        const result = await bridge.openRepository(path);
+        if (result.ok) {
+          setInfo(result.data);
+          setRepositoryPath(path);
+          setSelectedFile(null);
+        } else {
+          setError(result.error);
+        }
+      } finally {
+        setBusy(false);
       }
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+    },
+    [setSelectedLocation],
+  );
 
   useEffect(() => {
     const pending = takePendingRepository();
@@ -48,6 +54,14 @@ export function Repository() {
       await openRepository(picked.data);
     }
   };
+
+  const onSelectFile = useCallback(
+    (relativePath: string) => {
+      setSelectedFile(relativePath);
+      setSelectedLocation(null);
+    },
+    [setSelectedLocation],
+  );
 
   if (busy && !info) {
     return <div className="repository-view-placeholder">Opening repository&hellip;</div>;
@@ -71,8 +85,12 @@ export function Repository() {
   return (
     <div className="repository-view">
       <RepoHeader info={info} />
-      <RepoTree repositoryPath={repositoryPath} onSelectFile={setSelectedFile} />
-      <SourceViewer repositoryPath={repositoryPath} relativePath={selectedFile} />
+      <RepoTree repositoryPath={repositoryPath} onSelectFile={onSelectFile} />
+      <SourceViewer
+        repositoryPath={repositoryPath}
+        relativePath={selectedLocation?.relativePath ?? selectedFile ?? null}
+        line={selectedLocation?.line ?? undefined}
+      />
     </div>
   );
 }

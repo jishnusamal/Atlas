@@ -1,4 +1,4 @@
-# Atlas (working title: Codebase Studio)
+# Atlas
 
 A local-first, cross-platform desktop app for exploring codebases, built with
 [Tauri 2](https://tauri.app), [React](https://react.dev), [TypeScript](https://www.typescriptlang.org), and [Vite](https://vite.dev).

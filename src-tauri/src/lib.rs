@@ -31,6 +31,9 @@ pub fn run() {
             commands::indexing::reindex_repository,
             commands::indexing::get_index_status,
             commands::indexing::get_symbols,
+            commands::indexing::search_symbols,
+            commands::indexing::search_files,
+            commands::indexing::search_content,
         ])
         .setup(|app| {
             logging::record_startup(app.handle());

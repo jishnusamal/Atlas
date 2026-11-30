@@ -12,7 +12,7 @@ use serde::Serialize;
 
 /// Current index schema version. Bump this when the schema changes and add a
 /// migration in [`IndexStore::open`].
-const INDEX_SCHEMA_VERSION: &str = "1";
+const INDEX_SCHEMA_VERSION: &str = "2";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS files (
     repo_id      INTEGER NOT NULL REFERENCES repositories(id),
     relative_path TEXT NOT NULL,
     language     TEXT NOT NULL,
+    fts_rowid    INTEGER,
     UNIQUE (repo_id, relative_path)
 );
 
@@ -59,15 +60,24 @@ CREATE TABLE IF NOT EXISTS index_status (
 );
 "#;
 
-/// A persisted indexing status for a repository.
+/// Full-text search index for file contents.
+///
+/// A standalone FTS5 table populated alongside the `files` table during
+/// indexing. Kept in sync per-file via [`IndexStore::replace_symbols_for_file`]
+/// using the `fts_rowid` back-reference on `files`.
+const CODE_FTS_SCHEMA: &str =
+    "CREATE VIRTUAL TABLE IF NOT EXISTS code_fts USING fts5(repo_id, file_path, content);";
+
+/// A content search hit returned by [`IndexStore::search_content`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct IndexStatusRecord {
-    pub status: String,
-    pub files_indexed: i64,
-    pub total_files: i64,
-    pub symbols_count: i64,
-    pub updated_at: i64,
+pub struct ContentHit {
+    /// Relative path of the matching file.
+    pub file_path: String,
+    /// FTS5 snippet with `<mark>` around matched terms.
+    pub snippet: String,
+    /// BM25 relevance score (lower is more relevant).
+    pub score: f64,
 }
 
 /// A persisted symbol joined to its file.
@@ -86,9 +96,22 @@ pub struct SymbolRow {
     pub is_export: bool,
 }
 
+/// A persisted indexing status for a repository.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexStatusRecord {
+    pub status: String,
+    pub files_indexed: i64,
+    pub total_files: i64,
+    pub symbols_count: i64,
+    pub updated_at: i64,
+}
+
 /// Handle to the SQLite index database.
 pub struct IndexStore {
     conn: Connection,
+    /// Whether the FTS5 virtual table is available (bundled SQLite may omit it).
+    fts_available: bool,
 }
 
 impl IndexStore {
@@ -101,6 +124,13 @@ impl IndexStore {
         let conn = Connection::open(db_path)?;
         conn.execute_batch(SCHEMA)?;
 
+        // Migration from schema v1: add the fts_rowid back-reference column.
+        let _ = conn.execute("ALTER TABLE files ADD COLUMN fts_rowid INTEGER", []);
+
+        // FTS5 may be unavailable in some SQLite builds; tolerate its absence so
+        // indexing still works (content search simply reports no results).
+        let fts_available = conn.execute_batch(CODE_FTS_SCHEMA).is_ok();
+
         conn.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
             ("index_schema_version", INDEX_SCHEMA_VERSION),
@@ -110,7 +140,10 @@ impl IndexStore {
             ("parser_version", atlas_core::VERSION),
         )?;
 
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            fts_available,
+        })
     }
 
     /// Insert or update a repository and return its id.
@@ -151,10 +184,12 @@ impl IndexStore {
         Ok(id)
     }
 
-    /// Replace all symbols for a file within a transaction.
+    /// Replace all symbols for a file within a transaction, and keep the
+    /// FTS5 content index in sync for that file.
     pub fn replace_symbols_for_file(
         &mut self,
         file_id: i64,
+        content: &str,
         symbols: &[Symbol],
     ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
@@ -179,6 +214,36 @@ impl IndexStore {
             ))?;
         }
         drop(stmt);
+
+        if self.fts_available {
+            // Remove any prior FTS row for this file, then (re)index its content.
+            let old_rowid: Option<i64> = tx
+                .query_row(
+                    "SELECT fts_rowid FROM files WHERE id = ?1",
+                    (file_id,),
+                    |r| r.get(0),
+                )
+                .ok()
+                .flatten();
+            if let Some(old) = old_rowid {
+                let _ = tx.execute("DELETE FROM code_fts WHERE rowid = ?1", (old,));
+            }
+            let (repo_id, relative_path): (i64, String) = tx.query_row(
+                "SELECT repo_id, relative_path FROM files WHERE id = ?1",
+                (file_id,),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            tx.execute(
+                "INSERT INTO code_fts (repo_id, file_path, content) VALUES (?1, ?2, ?3)",
+                (repo_id, relative_path, content),
+            )?;
+            let new_rowid: i64 = tx.last_insert_rowid();
+            tx.execute(
+                "UPDATE files SET fts_rowid = ?1 WHERE id = ?2",
+                (new_rowid, file_id),
+            )?;
+        }
+
         tx.commit()?;
         Ok(())
     }
@@ -220,6 +285,9 @@ impl IndexStore {
             Err(e) => return Err(e),
         };
         if let Some(repo_id) = repo_id {
+            if self.fts_available {
+                let _ = tx.execute("DELETE FROM code_fts WHERE repo_id = ?1", (repo_id,));
+            }
             tx.execute("DELETE FROM index_status WHERE repo_id = ?1", (repo_id,))?;
             tx.execute(
                 "DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE repo_id = ?1)",
@@ -332,6 +400,119 @@ impl IndexStore {
                     rows.push(symbol?);
                 }
             }
+        }
+        Ok(rows)
+    }
+
+    /// Search persisted symbols with optional filters on name, kind, directory,
+    /// file, and export status. All filtering happens server-side and results
+    /// are capped by `limit` (default 200).
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_symbols(
+        &self,
+        repo_id: i64,
+        name: Option<&str>,
+        kind: Option<&str>,
+        directory: Option<&str>,
+        file: Option<&str>,
+        is_export: Option<bool>,
+        limit: Option<usize>,
+    ) -> rusqlite::Result<Vec<SymbolRow>> {
+        let mut rows: Vec<SymbolRow> = Vec::new();
+        let limit = limit.unwrap_or(200);
+        let is_export_flag = is_export.map(|e| e as i64);
+        let sql = "SELECT f.relative_path, s.name, s.kind, s.start_line, s.end_line, s.start_column, s.end_column,
+                s.parent_name, s.parent_kind, s.is_export
+             FROM symbols s
+             JOIN files f ON f.id = s.file_id
+             WHERE f.repo_id = ?1
+               AND (?2 IS NULL OR s.name LIKE '%' || ?2 || '%')
+               AND (?3 IS NULL OR s.kind = ?3)
+               AND (?4 IS NULL OR f.relative_path = ?4 OR f.relative_path LIKE ?4 || '/%')
+               AND (?5 IS NULL OR f.relative_path = ?5)
+               AND (?6 IS NULL OR s.is_export = ?6)
+             ORDER BY f.relative_path, s.start_line, s.name
+             LIMIT ?7";
+        let mut stmt = self.conn.prepare(sql)?;
+        let symbol_iter = stmt.query_map(
+            rusqlite::params![repo_id, name, kind, directory, file, is_export_flag, limit],
+            |r| {
+                Ok(SymbolRow {
+                    file_path: r.get(0)?,
+                    name: r.get(1)?,
+                    kind: r.get(2)?,
+                    start_line: r.get(3)?,
+                    end_line: r.get(4)?,
+                    start_column: r.get(5)?,
+                    end_column: r.get(6)?,
+                    parent_name: r.get(7)?,
+                    parent_kind: r.get(8)?,
+                    is_export: r.get::<_, i64>(9)? != 0,
+                })
+            },
+        )?;
+        for symbol in symbol_iter {
+            rows.push(symbol?);
+        }
+        Ok(rows)
+    }
+
+    /// Search indexed filenames matching `query` (substring, case-insensitive).
+    pub fn search_files(
+        &self,
+        repo_id: i64,
+        query: &str,
+        limit: Option<usize>,
+    ) -> rusqlite::Result<Vec<String>> {
+        let mut rows: Vec<String> = Vec::new();
+        let limit = limit.unwrap_or(200);
+        let sql = "SELECT relative_path FROM files
+             WHERE repo_id = ?1
+               AND (?2 = '' OR relative_path LIKE '%' || ?2 || '%')
+             ORDER BY relative_path
+             LIMIT ?3";
+        let mut stmt = self.conn.prepare(sql)?;
+        let iter = stmt.query_map(rusqlite::params![repo_id, query, limit], |r| r.get(0))?;
+        for path in iter {
+            rows.push(path?);
+        }
+        Ok(rows)
+    }
+
+    /// Search file contents via FTS5. Returns no results when FTS5 is
+    /// unavailable (`fts_available` is false).
+    pub fn search_content(
+        &self,
+        repo_id: i64,
+        query: &str,
+        limit: Option<usize>,
+    ) -> rusqlite::Result<Vec<ContentHit>> {
+        let mut rows: Vec<ContentHit> = Vec::new();
+        if !self.fts_available {
+            return Ok(rows);
+        }
+        let limit = limit.unwrap_or(200);
+        // An empty query matches nothing in FTS5; return empty rather than error.
+        if query.trim().is_empty() {
+            return Ok(rows);
+        }
+        let sql = "SELECT file_path,
+                          snippet(code_fts, 2, '<mark>', '</mark>', '...', 10),
+                          bm25(code_fts)
+                   FROM code_fts
+                   WHERE repo_id = ?1 AND code_fts MATCH ?2
+                   ORDER BY score ASC
+                   LIMIT ?3";
+        let mut stmt = self.conn.prepare(sql)?;
+        let iter = stmt.query_map(rusqlite::params![repo_id, query, limit], |r| {
+            Ok(ContentHit {
+                file_path: r.get(0)?,
+                snippet: r.get(1)?,
+                score: r.get(2)?,
+            })
+        })?;
+        for hit in iter {
+            rows.push(hit?);
         }
         Ok(rows)
     }

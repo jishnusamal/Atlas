@@ -105,6 +105,23 @@ export interface SymbolRow {
   isExport: boolean;
 }
 
+export type SearchScope = "symbols" | "files" | "content";
+
+export interface ContentHit {
+  filePath: string;
+  snippet: string;
+  score: number;
+}
+
+export interface SearchFilters {
+  name?: string;
+  kind?: SymbolKind;
+  directory?: string;
+  file?: string;
+  isExport?: boolean;
+  limit?: number;
+}
+
 export interface IndexingResultDto {
   status: string;
   files: number;

@@ -85,7 +85,7 @@ async fn index_inner(state: &IndexingState, path: &str) -> Result<IndexingResult
                 Path::new(&path_owned),
                 IndexOptions::default(),
                 &cancelled,
-                move |file_path, symbols| {
+                move |file_path, content, symbols| {
                     let Ok(mut store) = store_for_symbols.lock() else {
                         return;
                     };
@@ -97,7 +97,7 @@ async fn index_inner(state: &IndexingState, path: &str) -> Result<IndexingResult
                     let Ok(file_id) = store.upsert_file(repo_id, file_path, language) else {
                         return;
                     };
-                    let _ = store.replace_symbols_for_file(file_id, symbols);
+                    let _ = store.replace_symbols_for_file(file_id, content, symbols);
                 },
                 move |event| match event {
                     ProgressEvent::FileIndexed { symbol_count, .. } => {
@@ -254,5 +254,103 @@ pub fn get_symbols(
     };
     store
         .get_symbols(repo_id, relative_path.as_deref())
+        .map_err(|e| CommandError::new("db_error", e.to_string()))
+}
+
+/// Search persisted symbols with optional filters on name, kind, directory,
+/// file, and export status.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn search_symbols(
+    path: String,
+    name: Option<String>,
+    kind: Option<String>,
+    directory: Option<String>,
+    file: Option<String>,
+    is_export: Option<bool>,
+    limit: Option<usize>,
+    state: State<'_, IndexingState>,
+) -> Result<Vec<crate::indexing::store::SymbolRow>, CommandError> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(CommandError::new("invalid_path", "Choose a repository."));
+    }
+    let store = state
+        .store
+        .lock()
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id: Option<i64> = store
+        .repo_id_for_path(path)
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id = match repo_id {
+        Some(id) => id,
+        None => return Ok(Vec::new()),
+    };
+    store
+        .search_symbols(
+            repo_id,
+            name.as_deref(),
+            kind.as_deref(),
+            directory.as_deref(),
+            file.as_deref(),
+            is_export,
+            limit,
+        )
+        .map_err(|e| CommandError::new("db_error", e.to_string()))
+}
+
+/// Search indexed filenames matching `query` (substring match).
+#[tauri::command]
+pub fn search_files(
+    path: String,
+    query: String,
+    limit: Option<usize>,
+    state: State<'_, IndexingState>,
+) -> Result<Vec<String>, CommandError> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(CommandError::new("invalid_path", "Choose a repository."));
+    }
+    let store = state
+        .store
+        .lock()
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id: Option<i64> = store
+        .repo_id_for_path(path)
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id = match repo_id {
+        Some(id) => id,
+        None => return Ok(Vec::new()),
+    };
+    store
+        .search_files(repo_id, &query, limit)
+        .map_err(|e| CommandError::new("db_error", e.to_string()))
+}
+
+/// Search indexed file contents via FTS5.
+#[tauri::command]
+pub fn search_content(
+    path: String,
+    query: String,
+    limit: Option<usize>,
+    state: State<'_, IndexingState>,
+) -> Result<Vec<crate::indexing::store::ContentHit>, CommandError> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(CommandError::new("invalid_path", "Choose a repository."));
+    }
+    let store = state
+        .store
+        .lock()
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id: Option<i64> = store
+        .repo_id_for_path(path)
+        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    let repo_id = match repo_id {
+        Some(id) => id,
+        None => return Ok(Vec::new()),
+    };
+    store
+        .search_content(repo_id, &query, limit)
         .map_err(|e| CommandError::new("db_error", e.to_string()))
 }

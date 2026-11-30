@@ -5,8 +5,11 @@
 //! - `commands` only validates input and adapts engine types for IPC.
 //! - This module wires plugins, logging, and the command registry together.
 
+use tauri::Manager;
+
 mod commands;
 mod error;
+mod indexing;
 mod logging;
 
 /// Version of the engine crate, surfaced through `app_info`.
@@ -23,9 +26,22 @@ pub fn run() {
             commands::repository::read_directory,
             commands::repository::read_file,
             commands::workspace::analyze_workspace,
+            commands::indexing::index_repository,
+            commands::indexing::cancel_indexing,
+            commands::indexing::reindex_repository,
+            commands::indexing::get_index_status,
+            commands::indexing::get_symbols,
         ])
         .setup(|app| {
             logging::record_startup(app.handle());
+            let db_path = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_default()
+                .join("index.sqlite");
+            let state =
+                indexing::IndexingState::new(db_path).expect("failed to open index database");
+            app.manage(state);
             Ok(())
         })
         .run(tauri::generate_context!())

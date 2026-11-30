@@ -60,6 +60,58 @@ export interface AppInfo {
   log_directory: string | null;
 }
 
+export type SymbolKind =
+  | "function"
+  | "class"
+  | "method"
+  | "interface"
+  | "type_alias"
+  | "enum"
+  | "variable"
+  | "import"
+  | "export";
+
+export interface Symbol {
+  name: string;
+  kind: SymbolKind;
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  startColumn: number;
+  endColumn: number;
+  parentName: string | null;
+  parentKind: SymbolKind | null;
+  isExport: boolean;
+}
+
+export interface IndexStatusRecord {
+  status: string;
+  filesIndexed: number;
+  totalFiles: number;
+  symbolsCount: number;
+  updatedAt: number;
+}
+
+export interface SymbolRow {
+  filePath: string;
+  name: string;
+  kind: string;
+  startLine: number;
+  endLine: number;
+  startColumn: number;
+  endColumn: number;
+  parentName: string | null;
+  parentKind: string | null;
+  isExport: boolean;
+}
+
+export interface IndexingResultDto {
+  status: string;
+  files: number;
+  symbols: number;
+  errors: number;
+}
+
 export interface AppError {
   code: string;
   message: string;

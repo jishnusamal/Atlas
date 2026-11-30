@@ -124,3 +124,135 @@ pub struct ExclusionConfig {
     /// Additional directory/file name patterns to exclude (case-insensitive).
     pub extra_skip_names: &'static [&'static str],
 }
+
+/// Kind of a symbol extracted from TypeScript source.
+///
+/// Tree-sitter provides syntax structure, not complete TypeScript semantic
+/// understanding, so these kinds reflect syntactic node categories only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SymbolKind {
+    /// A named function declaration.
+    #[default]
+    Function,
+    /// A class declaration.
+    Class,
+    /// A method defined inside a class.
+    Method,
+    /// An interface declaration.
+    Interface,
+    /// A type alias declaration.
+    TypeAlias,
+    /// An enum declaration.
+    Enum,
+    /// A variable or constant binding (`const`/`let`/`var`).
+    Variable,
+    /// An import declaration.
+    Import,
+    /// An export declaration or export clause.
+    Export,
+}
+
+/// Metadata for a single symbol extracted from a source file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Symbol {
+    /// Symbol name (e.g. function name, class name, imported binding).
+    pub name: String,
+    /// Syntactic kind of the symbol.
+    pub kind: SymbolKind,
+    /// Relative path from the repository root.
+    pub file_path: String,
+    /// 1-based starting line.
+    pub start_line: usize,
+    /// 1-based ending line (inclusive).
+    pub end_line: usize,
+    /// 0-based starting column.
+    pub start_column: usize,
+    /// 0-based ending column.
+    pub end_column: usize,
+    /// Name of the containing symbol, if any.
+    pub parent_name: Option<String>,
+    /// Kind of the containing symbol, if any.
+    pub parent_kind: Option<SymbolKind>,
+    /// Whether the symbol is exported.
+    pub is_export: bool,
+}
+
+/// Options controlling how a repository is indexed.
+#[derive(Debug, Clone, Copy)]
+pub struct IndexOptions {
+    /// Whether to index dotfiles/dot-directories.
+    pub include_hidden: bool,
+    /// Maximum number of files to index before stopping.
+    pub max_files: u64,
+}
+
+impl Default for IndexOptions {
+    fn default() -> Self {
+        Self {
+            include_hidden: false,
+            max_files: 25_000,
+        }
+    }
+}
+
+/// Kind of progress event emitted while indexing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgressEvent {
+    /// Indexing of a single file finished.
+    FileIndexed {
+        /// Relative path of the file.
+        file_path: String,
+        /// Number of symbols extracted from the file.
+        symbol_count: usize,
+        /// Whether parsing succeeded.
+        ok: bool,
+    },
+    /// Indexing completed for the whole repository.
+    Complete {
+        /// Total files indexed.
+        files: usize,
+        /// Total symbols extracted.
+        symbols: usize,
+        /// Number of files that failed to parse.
+        errors: usize,
+    },
+}
+
+/// Error recorded for a single file that failed to parse or index.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileIndexError {
+    /// Relative path of the file.
+    pub file_path: String,
+    /// Human readable reason for the failure.
+    pub reason: String,
+}
+
+/// Result of indexing a repository.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexResult {
+    /// Number of files processed.
+    pub files: usize,
+    /// Total number of symbols extracted.
+    pub symbols: usize,
+    /// Per-file parse/index errors (one entry per failing file).
+    pub errors: Vec<FileIndexError>,
+    /// Final indexing status.
+    pub status: IndexStatus,
+}
+
+/// Status of an index run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IndexStatus {
+    /// Indexing finished successfully.
+    Complete,
+    /// Indexing was cancelled before completion.
+    Cancelled,
+    /// Indexing hit an unexpected error.
+    Failed,
+}

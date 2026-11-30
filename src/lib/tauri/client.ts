@@ -12,8 +12,11 @@ import type {
   AppInfo,
   DirectoryEntry,
   FileContent,
+  IndexingResultDto,
+  IndexStatusRecord,
   ProjectSummary,
   RepoInfo,
+  SymbolRow,
 } from "./types";
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: AppError };
@@ -87,4 +90,15 @@ export const bridge = {
       return { ok: false, error: mapError(error) };
     }
   },
+
+  indexRepository: (path: string) => call<IndexingResultDto>("index_repository", { path }),
+
+  cancelIndexing: () => call<void>("cancel_indexing", {}),
+
+  reindexRepository: (path: string) => call<IndexingResultDto>("reindex_repository", { path }),
+
+  getIndexStatus: (path: string) => call<IndexStatusRecord | null>("get_index_status", { path }),
+
+  getSymbols: (path: string, relativePath?: string) =>
+    call<SymbolRow[]>("get_symbols", { path, relative_path: relativePath }),
 };

@@ -1,0 +1,359 @@
+//! SQLite index store owned by the desktop shell.
+//!
+//! The analysis engine produces symbols in memory; this layer persists them
+//! (plus repository, file, and indexing-status metadata) in SQLite so the
+//! index survives app restarts.
+
+use std::path::Path;
+
+use atlas_core::{Symbol, SymbolKind};
+use rusqlite::Connection;
+use serde::Serialize;
+
+/// Current index schema version. Bump this when the schema changes and add a
+/// migration in [`IndexStore::open`].
+const INDEX_SCHEMA_VERSION: &str = "1";
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS schema_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS repositories (
+    id         INTEGER PRIMARY KEY,
+    root_path  TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS files (
+    id           INTEGER PRIMARY KEY,
+    repo_id      INTEGER NOT NULL REFERENCES repositories(id),
+    relative_path TEXT NOT NULL,
+    language     TEXT NOT NULL,
+    UNIQUE (repo_id, relative_path)
+);
+
+CREATE TABLE IF NOT EXISTS symbols (
+    id           INTEGER PRIMARY KEY,
+    file_id      INTEGER NOT NULL REFERENCES files(id),
+    name         TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    start_line   INTEGER NOT NULL,
+    end_line     INTEGER NOT NULL,
+    start_column INTEGER NOT NULL,
+    end_column   INTEGER NOT NULL,
+    parent_name  TEXT,
+    parent_kind  TEXT,
+    is_export    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS index_status (
+    repo_id       INTEGER PRIMARY KEY REFERENCES repositories(id),
+    status        TEXT NOT NULL,
+    files_indexed INTEGER NOT NULL DEFAULT 0,
+    total_files   INTEGER NOT NULL DEFAULT 0,
+    symbols_count INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+);
+"#;
+
+/// A persisted indexing status for a repository.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexStatusRecord {
+    pub status: String,
+    pub files_indexed: i64,
+    pub total_files: i64,
+    pub symbols_count: i64,
+    pub updated_at: i64,
+}
+
+/// A persisted symbol joined to its file.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolRow {
+    pub file_path: String,
+    pub name: String,
+    pub kind: String,
+    pub start_line: i64,
+    pub end_line: i64,
+    pub start_column: i64,
+    pub end_column: i64,
+    pub parent_name: Option<String>,
+    pub parent_kind: Option<String>,
+    pub is_export: bool,
+}
+
+/// Handle to the SQLite index database.
+pub struct IndexStore {
+    conn: Connection,
+}
+
+impl IndexStore {
+    /// Open (creating if needed) the index database at `db_path` and ensure
+    /// the schema is present at the current version.
+    pub fn open(db_path: &Path) -> rusqlite::Result<Self> {
+        if let Some(parent) = db_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(db_path)?;
+        conn.execute_batch(SCHEMA)?;
+
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
+            ("index_schema_version", INDEX_SCHEMA_VERSION),
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
+            ("parser_version", atlas_core::VERSION),
+        )?;
+
+        Ok(Self { conn })
+    }
+
+    /// Insert or update a repository and return its id.
+    pub fn upsert_repository(&mut self, root_path: &str, name: &str) -> rusqlite::Result<i64> {
+        let now = now_seconds();
+        self.conn.execute(
+            "INSERT INTO repositories (root_path, name, created_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(root_path) DO UPDATE SET name=excluded.name",
+            (root_path, name, now),
+        )?;
+        let id: i64 = self.conn.query_row(
+            "SELECT id FROM repositories WHERE root_path = ?1",
+            (root_path,),
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    /// Insert or update a file and return its id.
+    pub fn upsert_file(
+        &mut self,
+        repo_id: i64,
+        relative_path: &str,
+        language: &str,
+    ) -> rusqlite::Result<i64> {
+        self.conn.execute(
+            "INSERT INTO files (repo_id, relative_path, language)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(repo_id, relative_path) DO UPDATE SET language=excluded.language",
+            (repo_id, relative_path, language),
+        )?;
+        let id: i64 = self.conn.query_row(
+            "SELECT id FROM files WHERE repo_id = ?1 AND relative_path = ?2",
+            (repo_id, relative_path),
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    /// Replace all symbols for a file within a transaction.
+    pub fn replace_symbols_for_file(
+        &mut self,
+        file_id: i64,
+        symbols: &[Symbol],
+    ) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM symbols WHERE file_id = ?1", (file_id,))?;
+        let mut stmt = tx.prepare(
+            "INSERT INTO symbols
+             (file_id, name, kind, start_line, end_line, start_column, end_column, parent_name, parent_kind, is_export)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )?;
+        for symbol in symbols {
+            stmt.execute((
+                file_id,
+                &symbol.name,
+                symbol_kind_to_str(symbol.kind),
+                symbol.start_line as i64,
+                symbol.end_line as i64,
+                symbol.start_column as i64,
+                symbol.end_column as i64,
+                symbol.parent_name.as_deref(),
+                symbol.parent_kind.map(symbol_kind_to_str),
+                symbol.is_export as i64,
+            ))?;
+        }
+        drop(stmt);
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Record the indexing status for a repository.
+    pub fn set_index_status(
+        &mut self,
+        repo_id: i64,
+        status: &str,
+        files_indexed: i64,
+        total_files: i64,
+        symbols_count: i64,
+    ) -> rusqlite::Result<()> {
+        let now = now_seconds();
+        self.conn.execute(
+            "INSERT INTO index_status (repo_id, status, files_indexed, total_files, symbols_count, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(repo_id) DO UPDATE SET
+               status=excluded.status,
+               files_indexed=excluded.files_indexed,
+               total_files=excluded.total_files,
+               symbols_count=excluded.symbols_count,
+               updated_at=excluded.updated_at",
+            (repo_id, status, files_indexed, total_files, symbols_count, now),
+        )?;
+        Ok(())
+    }
+
+    /// Remove a repository and all of its files, symbols, and status rows.
+    pub fn delete_repository(&mut self, root_path: &str) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        let repo_id: Option<i64> = match tx.query_row(
+            "SELECT id FROM repositories WHERE root_path = ?1",
+            (root_path,),
+            |r| r.get(0),
+        ) {
+            Ok(id) => Some(id),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(repo_id) = repo_id {
+            tx.execute("DELETE FROM index_status WHERE repo_id = ?1", (repo_id,))?;
+            tx.execute(
+                "DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE repo_id = ?1)",
+                (repo_id,),
+            )?;
+            tx.execute("DELETE FROM files WHERE repo_id = ?1", (repo_id,))?;
+            tx.execute("DELETE FROM repositories WHERE id = ?1", (repo_id,))?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Look up a repository id by root path.
+    pub fn repo_id_for_path(&self, root_path: &str) -> rusqlite::Result<Option<i64>> {
+        match self.conn.query_row(
+            "SELECT id FROM repositories WHERE root_path = ?1",
+            (root_path,),
+            |r| r.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Query the indexing status for a repository root path.
+    pub fn get_index_status(&self, root_path: &str) -> rusqlite::Result<Option<IndexStatusRecord>> {
+        let row = self.conn.query_row(
+            "SELECT status, files_indexed, total_files, symbols_count, updated_at
+                 FROM index_status
+                 JOIN repositories ON repositories.id = index_status.repo_id
+                 WHERE repositories.root_path = ?1",
+            (root_path,),
+            |r| {
+                Ok(IndexStatusRecord {
+                    status: r.get(0)?,
+                    files_indexed: r.get(1)?,
+                    total_files: r.get(2)?,
+                    symbols_count: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            },
+        );
+        match row {
+            Ok(r) => Ok(Some(r)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Query persisted symbols for a repository, optionally filtered to one file.
+    pub fn get_symbols(
+        &self,
+        repo_id: i64,
+        relative_path: Option<&str>,
+    ) -> rusqlite::Result<Vec<SymbolRow>> {
+        let mut rows: Vec<SymbolRow> = Vec::new();
+        match relative_path {
+            Some(path) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT f.relative_path, s.name, s.kind, s.start_line, s.end_line, s.start_column, s.end_column,
+                            s.parent_name, s.parent_kind, s.is_export
+                     FROM symbols s
+                     JOIN files f ON f.id = s.file_id
+                     WHERE f.repo_id = ?1 AND f.relative_path = ?2
+                     ORDER BY s.start_line, s.name",
+                )?;
+                let symbol_iter = stmt.query_map((repo_id, path), |r| {
+                    Ok(SymbolRow {
+                        file_path: r.get(0)?,
+                        name: r.get(1)?,
+                        kind: r.get(2)?,
+                        start_line: r.get(3)?,
+                        end_line: r.get(4)?,
+                        start_column: r.get(5)?,
+                        end_column: r.get(6)?,
+                        parent_name: r.get(7)?,
+                        parent_kind: r.get(8)?,
+                        is_export: r.get::<_, i64>(9)? != 0,
+                    })
+                })?;
+                for symbol in symbol_iter {
+                    rows.push(symbol?);
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT f.relative_path, s.name, s.kind, s.start_line, s.end_line, s.start_column, s.end_column,
+                            s.parent_name, s.parent_kind, s.is_export
+                     FROM symbols s
+                     JOIN files f ON f.id = s.file_id
+                     WHERE f.repo_id = ?1
+                     ORDER BY f.relative_path, s.start_line, s.name",
+                )?;
+                let symbol_iter = stmt.query_map((repo_id,), |r| {
+                    Ok(SymbolRow {
+                        file_path: r.get(0)?,
+                        name: r.get(1)?,
+                        kind: r.get(2)?,
+                        start_line: r.get(3)?,
+                        end_line: r.get(4)?,
+                        start_column: r.get(5)?,
+                        end_column: r.get(6)?,
+                        parent_name: r.get(7)?,
+                        parent_kind: r.get(8)?,
+                        is_export: r.get::<_, i64>(9)? != 0,
+                    })
+                })?;
+                for symbol in symbol_iter {
+                    rows.push(symbol?);
+                }
+            }
+        }
+        Ok(rows)
+    }
+}
+
+fn symbol_kind_to_str(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::Function => "function",
+        SymbolKind::Class => "class",
+        SymbolKind::Method => "method",
+        SymbolKind::Interface => "interface",
+        SymbolKind::TypeAlias => "type_alias",
+        SymbolKind::Enum => "enum",
+        SymbolKind::Variable => "variable",
+        SymbolKind::Import => "import",
+        SymbolKind::Export => "export",
+    }
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}

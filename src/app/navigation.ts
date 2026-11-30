@@ -2,8 +2,9 @@ import type { ComponentType } from "react";
 import { Overview } from "@/app/views/Overview";
 import { Repository } from "@/app/views/Repository";
 import { Settings } from "@/app/views/Settings";
+import { Symbols } from "@/app/views/Symbols";
 import { Workspace } from "@/app/views/Workspace";
-import { IconBranch, IconFolder, IconGrid, IconSettings } from "@/components/Icon";
+import { IconBranch, IconCode, IconFolder, IconGrid, IconSettings } from "@/components/Icon";
 
 export interface NavGroup {
   label: string;
@@ -18,11 +19,11 @@ export interface View {
   component: ComponentType;
 }
 
-export type ViewId = "overview" | "repository" | "workspace" | "settings";
+export type ViewId = "overview" | "repository" | "workspace" | "settings" | "symbols";
 
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Workspace", views: ["overview", "workspace"] },
-  { label: "System", views: ["settings"] },
+  { label: "System", views: ["settings", "symbols"] },
 ];
 
 export const VIEWS: Record<ViewId, View> = {
@@ -54,6 +55,13 @@ export const VIEWS: Record<ViewId, View> = {
     icon: IconSettings,
     component: Settings,
   },
+  symbols: {
+    id: "symbols",
+    label: "Symbols",
+    description: "Browse indexed TypeScript symbols across repositories.",
+    icon: IconCode,
+    component: Symbols,
+  },
 };
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
@@ -61,4 +69,5 @@ export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
   repository: Repository,
   workspace: Workspace,
   settings: Settings,
+  symbols: Symbols,
 };

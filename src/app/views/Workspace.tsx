@@ -92,19 +92,19 @@ export function Workspace() {
         <Panel title="Analysis result">
           <div className="metrics">
             <div className="metric">
-              <div className="metric-value">{result.file_count.toLocaleString()}</div>
+              <div className="metric-value">{result.fileCount.toLocaleString()}</div>
               <div className="metric-label">Files</div>
             </div>
             <div className="metric">
-              <div className="metric-value">{result.directory_count.toLocaleString()}</div>
+              <div className="metric-value">{result.directoryCount.toLocaleString()}</div>
               <div className="metric-label">Directories</div>
             </div>
             <div className="metric">
-              <div className="metric-value">{formatBytes(result.total_bytes)}</div>
+              <div className="metric-value">{formatBytes(result.totalBytes)}</div>
               <div className="metric-label">Total size</div>
             </div>
             <div className="metric">
-              <div className="metric-value">{result.duration_ms} ms</div>
+              <div className="metric-value">{result.durationMs} ms</div>
               <div className="metric-label">Duration</div>
             </div>
             {result.truncated && (

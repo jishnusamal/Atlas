@@ -11,22 +11,22 @@ export interface LanguageStat {
 export interface ProjectSummary {
   root: string;
   name: string;
-  file_count: number;
-  directory_count: number;
-  total_bytes: number;
+  fileCount: number;
+  directoryCount: number;
+  totalBytes: number;
   languages: LanguageStat[];
   truncated: boolean;
-  duration_ms: number;
+  durationMs: number;
 }
 
 export interface RepoInfo {
   root: string;
   name: string;
-  is_git_repo: boolean;
+  isGitRepo: boolean;
   branch: string | null;
-  file_count: number;
-  directory_count: number;
-  total_bytes: number;
+  fileCount: number;
+  directoryCount: number;
+  totalBytes: number;
 }
 
 export interface DirectoryEntryDirectory {

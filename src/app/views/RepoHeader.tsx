@@ -13,16 +13,16 @@ export function RepoHeader({ info }: RepoHeaderProps) {
       <div className="repository-header-sub">{info.root}</div>
       <div className="repository-header-meta">
         <span className="repository-header-meta-item">
-          {info.is_git_repo ? "Git &middot; " : "Not a Git repo &middot; "}
+          {info.isGitRepo ? "Git &middot; " : "Not a Git repo &middot; "}
           {branchLabel}
         </span>
         <span className="repository-header-meta-item">
-          {info.file_count.toLocaleString()} files
+          {info.fileCount.toLocaleString()} files
         </span>
         <span className="repository-header-meta-item">
-          {info.directory_count.toLocaleString()} directories
+          {info.directoryCount.toLocaleString()} directories
         </span>
-        <span className="repository-header-meta-item">{formatBytes(info.total_bytes)}</span>
+        <span className="repository-header-meta-item">{formatBytes(info.totalBytes)}</span>
       </div>
     </section>
   );

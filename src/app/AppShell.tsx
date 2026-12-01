@@ -2,6 +2,7 @@ import { VIEWS } from "@/app/navigation";
 import { StatusBar } from "@/components/StatusBar";
 import { TopBar } from "@/components/TopBar";
 import { Sidebar } from "@/components/Sidebar";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppProvider, useApp } from "@/app/AppContext";
 import "@/styles/shell.css";
 
@@ -27,7 +28,9 @@ function AppShellBody() {
       <section className="content">
         <TopBar view={view} />
         <main className="main" tabIndex={-1}>
-          <View />
+          <ErrorBoundary>
+            <View />
+          </ErrorBoundary>
         </main>
         <footer className="statusbar">
           <StatusBar />

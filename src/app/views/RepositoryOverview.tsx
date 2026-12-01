@@ -2,6 +2,7 @@ import type { RepositoryOverviewDto } from "@/lib/tauri/types";
 import { bridge } from "@/lib/tauri/client";
 import { Panel } from "@/components/Panel";
 import { RepoTree } from "@/components/RepoTree";
+import { takePendingRepository } from "@/lib/recent-repos";
 import { useApp } from "@/app/AppContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -65,10 +66,16 @@ export function RepositoryOverview() {
 
   useEffect(() => {
     mountedRef.current = true;
-    loadOverview();
+    const pending = takePendingRepository();
+    if (pending) setRepoPath(pending);
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!repoPath) return;
+    loadOverview();
   }, [repoPath, loadOverview]);
 
   const totalFiles = data?.repo.file_count ?? 0;

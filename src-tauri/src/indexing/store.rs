@@ -146,6 +146,14 @@ pub struct RepoInfoDto {
     pub total_bytes: u64,
 }
 
+/// Language distribution for a repository, aggregated from indexed files.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageStatRow {
+    pub language: String,
+    pub file_count: u64,
+}
+
 /// Handle to the SQLite index database.
 pub struct IndexStore {
     conn: Connection,
@@ -364,6 +372,28 @@ impl IndexStore {
         let iter = stmt.query_map((repo_id,), |r| r.get(0))?;
         for path in iter {
             rows.push(path?);
+        }
+        Ok(rows)
+    }
+
+    /// Query language distribution for a repository: language name and file count.
+    pub fn get_language_stats(&self, repo_id: i64) -> rusqlite::Result<Vec<LanguageStatRow>> {
+        let mut rows: Vec<LanguageStatRow> = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT language, COUNT(*) as file_count
+             FROM files
+             WHERE repo_id = ?1
+             GROUP BY language
+             ORDER BY file_count DESC, language ASC",
+        )?;
+        let iter = stmt.query_map((repo_id,), |r| {
+            Ok(LanguageStatRow {
+                language: r.get(0)?,
+                file_count: r.get::<_, i64>(1)? as u64,
+            })
+        })?;
+        for row in iter {
+            rows.push(row?);
         }
         Ok(rows)
     }

@@ -56,9 +56,10 @@ pub struct DependencyStats {
     pub cycle_count: usize,
 }
 
-/// Builds the repository overview for an indexed repository.
+/// Builds the repository overview for a repository.
 ///
-/// Returns [`CommandError::not_indexed`] when the repository has no index.
+/// Works whether or not the repository has been indexed. When not indexed,
+/// returns repository identity with zeroed statistics.
 #[tauri::command]
 pub fn get_repository_overview(
     path: String,
@@ -81,16 +82,6 @@ pub fn get_repository_overview(
     let repo_id: Option<i64> = store
         .repo_id_for_path(path)
         .map_err(|e| CommandError::new("db_error", e.to_string()))?;
-    let repo_id = match repo_id {
-        Some(id) => id,
-        None => {
-            debug!(target: "atlas::commands::overview", "repository not indexed: {}", path);
-            return Err(CommandError::new(
-                "not_indexed",
-                "Repository has not been indexed yet. Index it first.",
-            ));
-        }
-    };
 
     // Repository identity + git state (lightweight filesystem check).
     let repo = atlas_core::open_repository(path)
@@ -105,15 +96,29 @@ pub fn get_repository_overview(
         })
         .map_err(|e| CommandError::new("db_error", e.to_string()))?;
 
-    // Indexing status.
+    // Indexing status (None when not indexed).
     let index_status = store
         .get_index_status(path)
         .map_err(|e| CommandError::new("db_error", e.to_string()))?;
 
+    // When not indexed, all symbol/edge/language data is empty.
+    let (symbols, files, raw_edges) = match repo_id {
+        Some(id) => {
+            let syms = store
+                .get_symbols(id, None)
+                .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+            let fls = store
+                .get_files(id)
+                .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+            let eds = store
+                .get_module_edges(id)
+                .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+            (syms, fls, eds)
+        }
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
+
     // Symbols grouped by kind.
-    let symbols = store
-        .get_symbols(repo_id, None)
-        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
     let mut kind_counts: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     for symbol in &symbols {
@@ -126,12 +131,7 @@ pub fn get_repository_overview(
     let total_symbols = symbols.len();
 
     // Dependency statistics from the graph builder.
-    let files = store
-        .get_files(repo_id)
-        .map_err(|e| CommandError::new("db_error", e.to_string()))?;
-    let raw_edges = store
-        .get_module_edges(repo_id)
-        .map_err(|e| CommandError::new("db_error", e.to_string()))?
+    let raw_module_edges: Vec<RawModuleEdge> = raw_edges
         .into_iter()
         .map(|row| RawModuleEdge {
             source_file: row.source_file,
@@ -144,7 +144,7 @@ pub fn get_repository_overview(
             },
             symbol: row.symbol,
         })
-        .collect::<Vec<RawModuleEdge>>();
+        .collect();
 
     let symbol_models: Vec<Symbol> = symbols
         .into_iter()
@@ -191,7 +191,7 @@ pub fn get_repository_overview(
     let graph = build_dependency_graph(
         path,
         &files,
-        &raw_edges,
+        &raw_module_edges,
         &symbol_models,
         tsconfig_json.as_deref(),
     );
@@ -225,12 +225,30 @@ pub fn get_repository_overview(
         cycle_count: graph.cycles.len(),
     };
 
-    // Language distribution from workspace analysis metadata.
-    // The workspace analysis already computed languages; reuse the file list
-    // count per language is not persisted, so we fall back to the language
-    // stats that would come from a fresh analyze_workspace call. For now we
-    // report zero languages with a note that they come from the analysis step.
-    let languages: Vec<atlas_core::model::LanguageStat> = Vec::new();
+    // Language distribution from indexed files.
+    let language_rows = match repo_id {
+        Some(id) => store
+            .get_language_stats(id)
+            .map_err(|e| CommandError::new("db_error", e.to_string()))?,
+        None => Vec::new(),
+    };
+    let total_files: u64 = language_rows.iter().map(|r| r.file_count).sum();
+    let languages: Vec<atlas_core::model::LanguageStat> = language_rows
+        .into_iter()
+        .map(|row| {
+            let share = if total_files > 0 {
+                row.file_count as f32 / total_files as f32
+            } else {
+                0.0
+            };
+            atlas_core::model::LanguageStat {
+                language: row.language,
+                files: row.file_count,
+                bytes: 0,
+                share,
+            }
+        })
+        .collect();
 
     info!(
         target: "atlas::commands::overview",

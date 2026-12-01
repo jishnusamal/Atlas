@@ -90,6 +90,8 @@ export function Graph() {
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [indexing, setIndexing] = useState(false);
 
+  console.log("[Graph] component render repoPath=", repoPath, "graph=", graph ? `${graph.nodes.length} nodes, ${graph.edges.length} edges` : null);
+
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [nodeKindFilter, setNodeKindFilter] = useState<"all" | "repository" | "file" | "symbol">(
@@ -103,13 +105,19 @@ export function Graph() {
   const reactFlowInstance = useRef<ReturnType<typeof useReactFlow> | null>(null);
 
   const loadStatus = useCallback(async () => {
+    console.log("[Graph] loadStatus called repoPath=", repoPath);
     if (!repoPath) return;
     const result = await bridge.getIndexStatus(repoPath);
-    if (result.ok) setStatus(result.data ?? null);
-    else setError(result.error);
+    const ok = result.ok;
+    const data = result.ok ? result.data : undefined;
+    const err = result.ok ? undefined : result.error;
+    console.log("[Graph] getIndexStatus result=", { ok, error: err, data });
+    if (ok) setStatus(data ?? null);
+    else setError(err!);
   }, [repoPath]);
 
   const loadGraph = useCallback(async () => {
+    console.log("[Graph] loadGraph called repoPath=", repoPath);
     if (!repoPath) {
       setGraph(null);
       return;
@@ -117,6 +125,16 @@ export function Graph() {
     setLoading(true);
     setError(null);
     const result = await bridge.getDependencyGraph(repoPath);
+    const ok = result.ok;
+    const data = result.ok ? result.data : undefined;
+    const err = result.ok ? undefined : result.error;
+    console.log("[Graph] getDependencyGraph result=", {
+      ok,
+      error: err,
+      nodeCount: data?.nodes.length,
+      edgeCount: data?.edges.length,
+      cycleCount: data?.cycles.length,
+    });
     setLoading(false);
     if (!result.ok) {
       setError(result.error);
@@ -207,6 +225,11 @@ export function Graph() {
       return true;
     });
   }, [graph, visibleNodeIds, resolutionFilter]);
+
+  useEffect(() => {
+    const visibleCount = reactFlowNodes.filter((n) => visibleNodeIds.has(n.id)).length;
+    console.log("[Graph] rendering ReactFlow visibleNodes=", visibleCount, "visibleEdges=", visibleEdges.length);
+  }, [graph, visibleEdges, visibleNodeIds, reactFlowNodes]);
 
   const selectedNode = useMemo(() => {
     if (!selectedNodeId || !graph) return null;

@@ -4,6 +4,7 @@
 //! the persisted raw module edges, symbols, and file list with tsconfig-based
 //! path-alias resolution, all performed in the analysis engine.
 
+use log::{debug, info, warn};
 use std::path::Path;
 
 use atlas_core::graph::{DependencyGraph, EdgeKind, RawModuleEdge};
@@ -24,11 +25,14 @@ pub fn get_dependency_graph(
 ) -> Result<DependencyGraph, CommandError> {
     let path = path.trim();
     if path.is_empty() {
+        warn!(target: "atlas::commands::graph", "get_dependency_graph called with empty path");
         return Err(CommandError::new(
             "invalid_path",
             "Choose a repository before viewing its graph.",
         ));
     }
+
+    info!(target: "atlas::commands::graph", "get_dependency_graph path={}", path);
 
     let store = state
         .store
@@ -40,6 +44,7 @@ pub fn get_dependency_graph(
     let repo_id = match repo_id {
         Some(id) => id,
         None => {
+            warn!(target: "atlas::commands::graph", "repository not indexed: {}", path);
             return Err(CommandError::new(
                 "not_indexed",
                 "Repository has not been indexed yet. Index it first.",
@@ -47,15 +52,19 @@ pub fn get_dependency_graph(
         }
     };
 
+    debug!(target: "atlas::commands::graph", "repository id={} path={}", repo_id, path);
+
     let files = store
         .get_files(repo_id)
         .map_err(|e| CommandError::new("db_error", e.to_string()))?;
+    debug!(target: "atlas::commands::graph", "loaded {} files", files.len());
     let symbols = store
         .get_symbols(repo_id, None)
         .map_err(|e| CommandError::new("db_error", e.to_string()))?
         .into_iter()
         .filter_map(symbol_row_to_symbol)
         .collect::<Vec<Symbol>>();
+    debug!(target: "atlas::commands::graph", "loaded {} symbols", symbols.len());
     let raw_edges = store
         .get_module_edges(repo_id)
         .map_err(|e| CommandError::new("db_error", e.to_string()))?
@@ -68,8 +77,10 @@ pub fn get_dependency_graph(
             symbol: row.symbol,
         })
         .collect::<Vec<RawModuleEdge>>();
+    debug!(target: "atlas::commands::graph", "loaded {} raw module edges", raw_edges.len());
 
     let tsconfig_json = std::fs::read_to_string(Path::new(&path).join("tsconfig.json")).ok();
+    debug!(target: "atlas::commands::graph", "tsconfig found={}", tsconfig_json.is_some());
 
     let graph = atlas_core::graph::build_dependency_graph(
         &path,
@@ -77,6 +88,13 @@ pub fn get_dependency_graph(
         &raw_edges,
         &symbols,
         tsconfig_json.as_deref(),
+    );
+    info!(
+        target: "atlas::commands::graph",
+        "graph built nodes={} edges={} cycles={}",
+        graph.nodes.len(),
+        graph.edges.len(),
+        graph.cycles.len()
     );
     Ok(graph)
 }

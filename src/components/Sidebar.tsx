@@ -1,5 +1,5 @@
 import { ViewId } from "@/app/navigation";
-import { IconGrid, IconFolder, IconSettings } from "@/components/Icon";
+import { IconBranch, IconCode, IconFolder, IconGraph, IconGrid, IconSettings } from "@/components/Icon";
 
 export function Sidebar({
   activeView,
@@ -42,6 +42,44 @@ export function Sidebar({
       >
         <IconFolder className="sidebar-item-icon" />
         <span className="sidebar-item-label">Explore workspace</span>
+      </button>
+
+      <button
+        type="button"
+        role="link"
+        aria-current={activeView === "repository" ? "page" : undefined}
+        aria-label={
+          activeView === "repository" ? "Repository, current view" : "Repository"
+        }
+        className={activeView === "repository" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
+        onClick={() => onSelect("repository")}
+      >
+        <IconBranch className="sidebar-item-icon" />
+        <span className="sidebar-item-label">Repository</span>
+      </button>
+
+      <button
+        type="button"
+        role="link"
+        aria-current={activeView === "symbols" ? "page" : undefined}
+        aria-label={activeView === "symbols" ? "Symbols, current view" : "Symbols"}
+        className={activeView === "symbols" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
+        onClick={() => onSelect("symbols")}
+      >
+        <IconCode className="sidebar-item-icon" />
+        <span className="sidebar-item-label">Symbols</span>
+      </button>
+
+      <button
+        type="button"
+        role="link"
+        aria-current={activeView === "graph" ? "page" : undefined}
+        aria-label={activeView === "graph" ? "Dependency graph, current view" : "Dependency graph"}
+        className={activeView === "graph" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
+        onClick={() => onSelect("graph")}
+      >
+        <IconGraph className="sidebar-item-icon" />
+        <span className="sidebar-item-label">Dependency graph</span>
       </button>
 
       <button

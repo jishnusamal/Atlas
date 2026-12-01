@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Minimal permissions for the main window: core IPC, folder selection, and frontend log forwarding. No shell, filesystem, or HTTP access is granted.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "log:default"]
 }

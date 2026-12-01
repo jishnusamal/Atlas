@@ -6,13 +6,12 @@ describe("AppShell", () => {
   it("renders the shell and switches between views", () => {
     render(<AppShell />);
 
-    expect(screen.getByRole("link", { name: /overview/i })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: /Atlas/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /explore workspace/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("link", { name: /explore workspace/i }));
-    expect(screen.getByText(/Pick a folder/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: /repository/i }));
+    expect(screen.getByText(/No repository open/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("link", { name: /settings/i }));
-    expect(screen.getByText(/Application/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: /symbols/i }));
+    expect(screen.getByRole("heading", { name: /Symbols/i })).toBeInTheDocument();
   });
 });

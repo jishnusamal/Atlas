@@ -16,9 +16,7 @@ export function RepoHeader({ info }: RepoHeaderProps) {
           {info.isGitRepo ? "Git &middot; " : "Not a Git repo &middot; "}
           {branchLabel}
         </span>
-        <span className="repository-header-meta-item">
-          {info.fileCount.toLocaleString()} files
-        </span>
+        <span className="repository-header-meta-item">{info.fileCount.toLocaleString()} files</span>
         <span className="repository-header-meta-item">
           {info.directoryCount.toLocaleString()} directories
         </span>

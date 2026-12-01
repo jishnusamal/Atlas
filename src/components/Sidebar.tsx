@@ -1,5 +1,5 @@
 import { ViewId } from "@/app/navigation";
-import { IconBranch, IconCode, IconFolder, IconGraph, IconGrid, IconSettings } from "@/components/Icon";
+import { IconBranch, IconCode, IconFolder, IconGraph, IconLayout } from "@/components/Icon";
 
 export function Sidebar({
   activeView,
@@ -14,21 +14,9 @@ export function Sidebar({
         <div className="sidebar-mark">A</div>
         <div className="sidebar-words">
           <div className="sidebar-name">Atlas</div>
-          <div className="sidebar-sub">Codebase Studio</div>
+          {/* <div className="sidebar-sub">Codebase Studio</div> */}
         </div>
       </div>
-
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "overview" ? "page" : undefined}
-        aria-label={activeView === "overview" ? "Overview, current view" : "Overview"}
-        className={activeView === "overview" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("overview")}
-      >
-        <IconGrid className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Overview</span>
-      </button>
 
       <button
         type="button"
@@ -47,11 +35,23 @@ export function Sidebar({
       <button
         type="button"
         role="link"
+        aria-current={activeView === "overview" ? "page" : undefined}
+        aria-label={activeView === "overview" ? "Overview, current view" : "Overview"}
+        className={activeView === "overview" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
+        onClick={() => onSelect("overview")}
+      >
+        <IconLayout className="sidebar-item-icon" />
+        <span className="sidebar-item-label">Overview</span>
+      </button>
+
+      <button
+        type="button"
+        role="link"
         aria-current={activeView === "repository" ? "page" : undefined}
-        aria-label={
-          activeView === "repository" ? "Repository, current view" : "Repository"
+        aria-label={activeView === "repository" ? "Repository, current view" : "Repository"}
+        className={
+          activeView === "repository" ? "sidebar-item sidebar-item-active" : "sidebar-item"
         }
-        className={activeView === "repository" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
         onClick={() => onSelect("repository")}
       >
         <IconBranch className="sidebar-item-icon" />
@@ -80,18 +80,6 @@ export function Sidebar({
       >
         <IconGraph className="sidebar-item-icon" />
         <span className="sidebar-item-label">Dependency graph</span>
-      </button>
-
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "settings" ? "page" : undefined}
-        aria-label={activeView === "settings" ? "Settings, current view" : "Settings"}
-        className={activeView === "settings" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("settings")}
-      >
-        <IconSettings className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Settings</span>
       </button>
 
       <div className="sidebar-spacer" />

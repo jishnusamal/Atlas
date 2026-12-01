@@ -1,18 +1,10 @@
 import type { ComponentType } from "react";
-import { Overview } from "@/app/views/Overview";
 import { Repository } from "@/app/views/Repository";
-import { Settings } from "@/app/views/Settings";
+import { RepositoryOverview } from "@/app/views/RepositoryOverview";
 import { Symbols } from "@/app/views/Symbols";
 import { Graph } from "@/app/views/Graph";
 import { Workspace } from "@/app/views/Workspace";
-import {
-  IconBranch,
-  IconCode,
-  IconFolder,
-  IconGrid,
-  IconGraph,
-  IconSettings,
-} from "@/components/Icon";
+import { IconBranch, IconCode, IconFolder, IconGraph, IconLayout } from "@/components/Icon";
 
 export interface NavGroup {
   label: string;
@@ -27,20 +19,20 @@ export interface View {
   component: ComponentType;
 }
 
-export type ViewId = "overview" | "repository" | "workspace" | "settings" | "symbols" | "graph";
+export type ViewId = "overview" | "repository" | "workspace" | "symbols" | "graph";
 
 export const NAV_GROUPS: NavGroup[] = [
-  { label: "Workspace", views: ["overview", "workspace"] },
-  { label: "System", views: ["settings", "symbols", "graph"] },
+  { label: "Workspace", views: ["workspace", "overview"] },
+  { label: "System", views: ["symbols", "graph"] },
 ];
 
 export const VIEWS: Record<ViewId, View> = {
   overview: {
     id: "overview",
     label: "Overview",
-    description: "Project status and foundation health.",
-    icon: IconGrid,
-    component: Overview,
+    description: "Repository summary, metrics, languages, and architecture preview.",
+    icon: IconLayout,
+    component: RepositoryOverview,
   },
   repository: {
     id: "repository",
@@ -55,13 +47,6 @@ export const VIEWS: Record<ViewId, View> = {
     description: "Pick a folder and run a local analysis.",
     icon: IconFolder,
     component: Workspace,
-  },
-  settings: {
-    id: "settings",
-    label: "Settings",
-    description: "App information, permissions, and logs.",
-    icon: IconSettings,
-    component: Settings,
   },
   symbols: {
     id: "symbols",
@@ -80,10 +65,9 @@ export const VIEWS: Record<ViewId, View> = {
 };
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
-  overview: Overview,
+  overview: RepositoryOverview,
   repository: Repository,
   workspace: Workspace,
-  settings: Settings,
   symbols: Symbols,
   graph: Graph,
 };

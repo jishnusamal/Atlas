@@ -46,6 +46,7 @@ pub fn run() {
             commands::indexing::search_files,
             commands::indexing::search_content,
             commands::graph::get_dependency_graph,
+            commands::overview::get_repository_overview,
         ])
         .setup(|app| {
             logging::record_startup(app.handle());

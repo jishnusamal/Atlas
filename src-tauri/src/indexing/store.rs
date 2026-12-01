@@ -133,6 +133,19 @@ pub struct IndexStatusRecord {
     pub updated_at: i64,
 }
 
+/// Repository identity and git state returned alongside overview data.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfoDto {
+    pub root: String,
+    pub name: String,
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+    pub file_count: u64,
+    pub directory_count: u64,
+    pub total_bytes: u64,
+}
+
 /// Handle to the SQLite index database.
 pub struct IndexStore {
     conn: Connection,

@@ -90,7 +90,12 @@ export function Graph() {
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [indexing, setIndexing] = useState(false);
 
-  console.log("[Graph] component render repoPath=", repoPath, "graph=", graph ? `${graph.nodes.length} nodes, ${graph.edges.length} edges` : null);
+  console.log(
+    "[Graph] component render repoPath=",
+    repoPath,
+    "graph=",
+    graph ? `${graph.nodes.length} nodes, ${graph.edges.length} edges` : null,
+  );
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
@@ -228,7 +233,12 @@ export function Graph() {
 
   useEffect(() => {
     const visibleCount = reactFlowNodes.filter((n) => visibleNodeIds.has(n.id)).length;
-    console.log("[Graph] rendering ReactFlow visibleNodes=", visibleCount, "visibleEdges=", visibleEdges.length);
+    console.log(
+      "[Graph] rendering ReactFlow visibleNodes=",
+      visibleCount,
+      "visibleEdges=",
+      visibleEdges.length,
+    );
   }, [graph, visibleEdges, visibleNodeIds, reactFlowNodes]);
 
   const selectedNode = useMemo(() => {

@@ -18,6 +18,7 @@ import type {
   IndexStatusRecord,
   ProjectSummary,
   RepoInfo,
+  RepositoryOverviewDto,
   SearchFilters,
   SearchScope,
   SymbolRow,
@@ -124,6 +125,9 @@ export const bridge = {
     call<ContentHit[]>("search_content", { path, query, limit }),
 
   getDependencyGraph: (path: string) => call<DependencyGraph>("get_dependency_graph", { path }),
+
+  getRepositoryOverview: (path: string) =>
+    call<RepositoryOverviewDto>("get_repository_overview", { path }),
 
   /** Unified search across symbols, files, and content. Results are tagged by scope. */
   search: async (

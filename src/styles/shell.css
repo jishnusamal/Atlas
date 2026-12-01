@@ -634,13 +634,248 @@ body,
   width: 220px;
 }
 
-.button.size-small,
-.button[small] {
-  font-size: var(--text-xs);
-  padding: 4px 10px;
+/* Repository overview. */
+
+.overview {
+  max-width: 1000px;
 }
 
-/* Symbol browser. */
+.overview-header {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.overview-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overview-path {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.overview-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.badge-status {
+  font-weight: 500;
+}
+
+.badge-ok {
+  background: rgba(74, 222, 128, 0.1);
+  border-color: rgba(74, 222, 128, 0.3);
+  color: var(--color-success);
+}
+
+.badge-warn {
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.3);
+  color: var(--color-warn);
+}
+
+.overview-header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.overview-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.overview-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.metric-warn .metric-value {
+  color: var(--color-warn);
+}
+
+/* Languages */
+
+.language-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.language-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.language-name {
+  width: 110px;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.language-count {
+  width: 110px;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+}
+
+.language-bar {
+  flex: 1;
+  height: 8px;
+  background: var(--color-surface-hover);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.language-bar-fill {
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 4px;
+}
+
+.language-share {
+  width: 44px;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+/* Architecture preview */
+
+.overview-architecture {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.arch-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+}
+
+.arch-value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.arch-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.overview-cycles {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.cycle-list {
+  margin: 8px 0 0 0;
+  padding-left: 18px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.cycle-item {
+  margin: 4px 0;
+}
+
+/* Analysis summary */
+
+.overview-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+
+.symbol-kind-title {
+  margin: 0 0 8px 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.symbol-kind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.symbol-kind-item {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.symbol-kind-name {
+  color: var(--color-text-muted);
+}
+
+.symbol-kind-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .symbols-search {
   display: flex;
   gap: 8px;
@@ -778,3 +1013,11 @@ body,
   margin-top: 10px;
   line-height: 1.5;
 }
+
+.button.size-small,
+.button[small] {
+  font-size: var(--text-xs);
+  padding: 4px 10px;
+}
+
+/* Symbol browser. */

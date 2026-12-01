@@ -19,6 +19,38 @@ export interface ProjectSummary {
   durationMs: number;
 }
 
+export interface SymbolKindCount {
+  kind: string;
+  count: number;
+}
+
+export interface DependencyStats {
+  total: number;
+  resolved: number;
+  ambiguous: number;
+  unresolved: number;
+  cycle_count: number;
+}
+
+export interface RepositoryOverviewDto {
+  repo: RepoInfoDto;
+  index_status: IndexStatusRecord | null;
+  symbol_kind_counts: SymbolKindCount[];
+  total_symbols: number;
+  dependency_stats: DependencyStats;
+  languages: LanguageStat[];
+}
+
+export interface RepoInfoDto {
+  root: string;
+  name: string;
+  is_git_repo: boolean;
+  branch: string | null;
+  file_count: number;
+  directory_count: number;
+  total_bytes: number;
+}
+
 export interface RepoInfo {
   root: string;
   name: string;

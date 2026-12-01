@@ -36,6 +36,8 @@ export function Workspace() {
     if (analysed.ok) {
       setResult(analysed.data);
       addRecentRepository(analysed.data.root, analysed.data.name);
+      setPendingRepository(analysed.data.root);
+      setActiveView("overview");
     } else {
       setError(analysed.error);
     }

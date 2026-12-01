@@ -3,8 +3,16 @@ import { Overview } from "@/app/views/Overview";
 import { Repository } from "@/app/views/Repository";
 import { Settings } from "@/app/views/Settings";
 import { Symbols } from "@/app/views/Symbols";
+import { Graph } from "@/app/views/Graph";
 import { Workspace } from "@/app/views/Workspace";
-import { IconBranch, IconCode, IconFolder, IconGrid, IconSettings } from "@/components/Icon";
+import {
+  IconBranch,
+  IconCode,
+  IconFolder,
+  IconGrid,
+  IconGraph,
+  IconSettings,
+} from "@/components/Icon";
 
 export interface NavGroup {
   label: string;
@@ -19,11 +27,11 @@ export interface View {
   component: ComponentType;
 }
 
-export type ViewId = "overview" | "repository" | "workspace" | "settings" | "symbols";
+export type ViewId = "overview" | "repository" | "workspace" | "settings" | "symbols" | "graph";
 
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Workspace", views: ["overview", "workspace"] },
-  { label: "System", views: ["settings", "symbols"] },
+  { label: "System", views: ["settings", "symbols", "graph"] },
 ];
 
 export const VIEWS: Record<ViewId, View> = {
@@ -62,6 +70,13 @@ export const VIEWS: Record<ViewId, View> = {
     icon: IconCode,
     component: Symbols,
   },
+  graph: {
+    id: "graph",
+    label: "Dependency graph",
+    description: "Navigate the resolved module dependency graph.",
+    icon: IconGraph,
+    component: Graph,
+  },
 };
 
 export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
@@ -70,4 +85,5 @@ export const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
   workspace: Workspace,
   settings: Settings,
   symbols: Symbols,
+  graph: Graph,
 };

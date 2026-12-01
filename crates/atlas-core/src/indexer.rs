@@ -8,7 +8,10 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use log::{debug, info, warn};
+
 use crate::error::Result;
+use crate::graph::RawModuleEdge;
 use crate::model::{FileIndexError, IndexOptions, IndexResult, IndexStatus, ProgressEvent, Symbol};
 use crate::parser::SymbolExtractor;
 use crate::scanner::{ReadFileOptions, read_file};
@@ -47,8 +50,16 @@ impl Indexer {
         options: IndexOptions,
         cancelled: &AtomicBool,
         mut on_symbols: impl FnMut(&str, &str, &[Symbol]),
+        mut on_module_edges: impl FnMut(&str, &[RawModuleEdge]),
         mut on_progress: impl FnMut(ProgressEvent),
     ) -> IndexResult {
+        info!(
+            target: "atlas::indexer",
+            "indexing root={} include_hidden={} max_files={}",
+            root.display(),
+            options.include_hidden,
+            options.max_files
+        );
         let mut files = 0usize;
         let mut total_symbols = 0usize;
         let mut errors: Vec<FileIndexError> = Vec::new();
@@ -64,12 +75,21 @@ impl Indexer {
             &mut errors,
             &mut visited_files,
             &mut on_symbols,
+            &mut on_module_edges,
             &mut on_progress,
         );
 
         let status = if cancelled.load(Ordering::SeqCst) {
+            warn!(target: "atlas::indexer", "indexing cancelled");
             IndexStatus::Cancelled
         } else {
+            info!(
+                target: "atlas::indexer",
+                "indexing complete files={} symbols={} errors={}",
+                files,
+                total_symbols,
+                errors.len()
+            );
             IndexStatus::Complete
         };
 
@@ -99,11 +119,14 @@ impl Indexer {
         errors: &mut Vec<FileIndexError>,
         visited_files: &mut u64,
         on_symbols: &mut impl FnMut(&str, &str, &[Symbol]),
+        on_module_edges: &mut impl FnMut(&str, &[RawModuleEdge]),
         on_progress: &mut impl FnMut(ProgressEvent),
     ) {
         if cancelled.load(Ordering::SeqCst) {
             return;
         }
+
+        debug!(target: "atlas::indexer", "walking directory {}", dir.display());
 
         let entries: Vec<_> = std::fs::read_dir(dir)
             .map(|entries| entries.flatten().collect())
@@ -128,6 +151,7 @@ impl Indexer {
 
             // Hidden entries are not indexed unless explicitly allowed.
             if !options.include_hidden && name_str.starts_with('.') {
+                debug!(target: "atlas::indexer", "skipping hidden {}", name_str);
                 continue;
             }
 
@@ -135,6 +159,7 @@ impl Indexer {
 
             if file_type.is_dir() {
                 if SKIPPED_DIRECTORIES.contains(&name_str.as_ref()) {
+                    debug!(target: "atlas::indexer", "skipping directory {}", name_str);
                     continue;
                 }
                 self.walk(
@@ -147,6 +172,7 @@ impl Indexer {
                     errors,
                     visited_files,
                     on_symbols,
+                    on_module_edges,
                     on_progress,
                 );
             } else if file_type.is_file() {
@@ -158,6 +184,11 @@ impl Indexer {
                     continue;
                 }
                 *visited_files += 1;
+                info!(
+                    target: "atlas::indexer",
+                    "indexing file {}",
+                    path.display()
+                );
                 self.index_file(
                     root,
                     &path,
@@ -165,6 +196,7 @@ impl Indexer {
                     total_symbols,
                     errors,
                     on_symbols,
+                    on_module_edges,
                     on_progress,
                 );
             }
@@ -180,6 +212,7 @@ impl Indexer {
         total_symbols: &mut usize,
         errors: &mut Vec<FileIndexError>,
         on_symbols: &mut impl FnMut(&str, &str, &[Symbol]),
+        on_module_edges: &mut impl FnMut(&str, &[RawModuleEdge]),
         on_progress: &mut impl FnMut(ProgressEvent),
     ) {
         let relative = path
@@ -191,6 +224,12 @@ impl Indexer {
             Ok(content) => content.contents,
             Err(error) => {
                 let reason = error.to_string();
+                warn!(
+                    target: "atlas::indexer",
+                    "failed to read file {}: {}",
+                    relative,
+                    reason
+                );
                 errors.push(FileIndexError {
                     file_path: relative.clone(),
                     reason,
@@ -205,17 +244,33 @@ impl Indexer {
         };
 
         let (extracted, ok) = self.extractor.extract(&content, &relative);
+        let module_edges = self.extractor.extract_module_edges(&content, &relative);
         if !ok {
+            warn!(
+                target: "atlas::indexer",
+                "failed to parse source file {}",
+                relative
+            );
             errors.push(FileIndexError {
                 file_path: relative.clone(),
                 reason: "failed to parse source".to_owned(),
             });
         }
 
+        debug!(
+            target: "atlas::indexer",
+            "file {} symbols={} module_edges={} parse_ok={}",
+            relative,
+            extracted.len(),
+            module_edges.len(),
+            ok
+        );
+
         *files += 1;
         *total_symbols += extracted.len();
 
         on_symbols(&relative, &content, &extracted);
+        on_module_edges(&relative, &module_edges);
 
         on_progress(ProgressEvent::FileIndexed {
             file_path: relative,
@@ -233,6 +288,7 @@ mod tests {
 
     use super::*;
     use crate::SymbolKind;
+    use crate::graph::EdgeKind;
 
     fn write(root: &std::path::Path, relative: &str, contents: &str) {
         let path = root.join(relative);
@@ -254,6 +310,7 @@ mod tests {
             |file_path, content, symbols| {
                 captured.push((file_path.to_owned(), content.to_owned(), symbols.to_vec()));
             },
+            |_, _| {},
             |_| {},
         );
         (result, captured)
@@ -379,11 +436,50 @@ mod tests {
                     cancelled.store(true, Ordering::SeqCst);
                 }
             },
+            |_, _| {},
             |_| {},
         );
 
         assert_eq!(result.status, IndexStatus::Cancelled);
         assert!(result.files <= 4);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn module_edges_are_forwarded_to_callback() {
+        let root = std::env::temp_dir().join(format!("atlas-edges-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        write(
+            &root,
+            "app.ts",
+            "import { foo } from './bar';\nexport * from './baz';\n",
+        );
+
+        let mut indexer = Indexer::new().unwrap();
+        let options = IndexOptions::default();
+        let cancelled = AtomicBool::new(false);
+        let mut captured_edges: Vec<(String, Vec<RawModuleEdge>)> = Vec::new();
+        let _result = indexer.index(
+            &root,
+            options,
+            &cancelled,
+            |_, _, _| {},
+            |file_path, edges| {
+                captured_edges.push((file_path.to_owned(), edges.to_vec()));
+            },
+            |_| {},
+        );
+
+        assert_eq!(captured_edges.len(), 1);
+        let (file_path, edges) = &captured_edges[0];
+        assert_eq!(file_path, "app.ts");
+        let specifiers: Vec<&str> = edges.iter().map(|e| e.specifier.as_str()).collect();
+        assert!(specifiers.contains(&"./bar"));
+        assert!(specifiers.contains(&"./baz"));
+        assert!(edges.iter().any(|e| e.kind == EdgeKind::Import));
+        assert!(edges.iter().any(|e| e.kind == EdgeKind::ReExport));
 
         let _ = std::fs::remove_dir_all(&root);
     }

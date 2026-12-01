@@ -8,7 +8,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+log.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 ignore = "0.4"
 tree-sitter = "0.23"

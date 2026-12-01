@@ -9,6 +9,7 @@
 
 pub mod error;
 pub mod git;
+pub mod graph;
 pub mod indexer;
 pub mod model;
 pub mod parser;
@@ -18,6 +19,7 @@ pub mod scanner;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::{AtlasError, Result};
+pub use graph::{DependencyGraph, EdgeKind, GraphEdge, GraphNode, RawModuleEdge, ResolutionStatus};
 pub use indexer::Indexer;
 pub use model::{
     AnalyzeOptions, DirectoryEntry, ExclusionConfig, FileContent, FileIndexError, IndexOptions,

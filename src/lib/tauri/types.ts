@@ -133,3 +133,36 @@ export interface AppError {
   code: string;
   message: string;
 }
+
+export type GraphNodeKind = "repository" | "file" | "symbol";
+
+export type GraphEdgeKind = "import" | "re_export" | "symbol_ref";
+
+export type GraphEdgeResolution = "resolved" | "ambiguous" | "unresolved";
+
+export interface GraphNode {
+  id: string;
+  kind: GraphNodeKind;
+  label: string;
+  filePath: string | null;
+  symbolName: string | null;
+  startLine: number | null;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: GraphEdgeKind;
+  resolution: GraphEdgeResolution;
+  candidates: string[];
+  sourceFile: string;
+  line: number;
+}
+
+export interface DependencyGraph {
+  repoRoot: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  cycles: string[][];
+}

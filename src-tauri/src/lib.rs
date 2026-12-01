@@ -9,6 +9,7 @@ use tauri::Manager;
 
 mod commands;
 mod error;
+mod file_logger;
 mod indexing;
 mod logging;
 
@@ -18,7 +19,6 @@ pub use atlas_core::VERSION as ENGINE_VERSION;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(logging::plugin())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
@@ -34,8 +34,11 @@ pub fn run() {
             commands::indexing::search_symbols,
             commands::indexing::search_files,
             commands::indexing::search_content,
+            commands::graph::get_dependency_graph,
         ])
         .setup(|app| {
+            let log_dir = std::env::current_dir().unwrap_or_default().join("logs");
+            logging::init(&log_dir).expect("failed to initialize file logger");
             logging::record_startup(app.handle());
             let db_path = app
                 .path()

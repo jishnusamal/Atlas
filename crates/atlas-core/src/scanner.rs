@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use log::{debug, info, warn};
 
 use crate::error::{AtlasError, Result};
 use crate::model::{
@@ -53,12 +54,19 @@ pub fn analyze_directory_with(
 ) -> Result<ProjectSummary> {
     let started = Instant::now();
     let root = root.as_ref();
+    info!(target: "atlas::scanner", "analyzing directory {}", root.display());
+    debug!(
+        target: "atlas::scanner",
+        "options max_files={} max_depth={} max_languages={}",
+        options.max_files, options.max_depth, options.max_languages
+    );
     let metadata = fs::metadata(root).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => AtlasError::NotFound(root.to_path_buf()),
         _ => AtlasError::io(root, error),
     })?;
 
     if !metadata.is_dir() {
+        warn!(target: "atlas::scanner", "path is not a directory: {}", root.display());
         return Err(AtlasError::NotADirectory(root.to_path_buf()));
     }
 
@@ -145,6 +153,13 @@ pub fn read_file(
     }
 
     let size = metadata.len();
+    info!(
+        target: "atlas::scanner",
+        "reading file {} size={} max_bytes={}",
+        path.display(),
+        size,
+        options.max_bytes
+    );
     let limit = size.min(options.max_bytes);
 
     let mut bytes = Vec::with_capacity(limit as usize);
@@ -232,6 +247,13 @@ pub fn read_directory(
         let (b_dir, b_name) = entry_sort_key(b);
         a_dir.cmp(&b_dir).reverse().then_with(|| a_name.cmp(b_name))
     });
+
+    debug!(
+        target: "atlas::scanner",
+        "read_directory target={} entries={}",
+        target.display(),
+        result.len()
+    );
 
     Ok(result)
 }
@@ -332,6 +354,8 @@ impl Walk {
             return;
         }
 
+        debug!(target: "atlas::scanner", "visiting directory {} depth={}", directory.display(), depth);
+
         let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
             Err(_) => return,
@@ -356,17 +380,21 @@ impl Walk {
 
             if file_type.is_dir() {
                 if is_skipped_directory(&name) {
+                    debug!(target: "atlas::scanner", "skipping directory {}", name);
                     continue;
                 }
                 if depth >= self.options.max_depth {
                     self.truncated = true;
+                    warn!(target: "atlas::scanner", "max depth {} reached at {}", depth, directory.display());
                     return;
                 }
                 self.directories += 1;
+                debug!(target: "atlas::scanner", "counting directory {} depth={}", name, depth + 1);
                 self.visit(&entry.path(), depth + 1);
             } else if file_type.is_file() {
                 if self.files >= self.options.max_files {
                     self.truncated = true;
+                    warn!(target: "atlas::scanner", "max files {} reached", self.options.max_files);
                     return;
                 }
 
@@ -377,11 +405,22 @@ impl Walk {
                 aggregate.bytes += size;
                 self.files += 1;
                 self.bytes += size;
+                debug!(target: "atlas::scanner", "file {} language={} size={}", name, language, size);
             }
         }
     }
 
     fn finish(self, root: PathBuf, started: Instant) -> ProjectSummary {
+        info!(
+            target: "atlas::scanner",
+            "analysis complete root={} files={} directories={} bytes={} truncated={} duration_ms={}",
+            root.display(),
+            self.files,
+            self.directories,
+            self.bytes,
+            self.truncated,
+            started.elapsed().as_millis()
+        );
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

@@ -11,6 +11,7 @@ import type {
   AppError,
   AppInfo,
   ContentHit,
+  DependencyGraph,
   DirectoryEntry,
   FileContent,
   IndexingResultDto,
@@ -121,6 +122,8 @@ export const bridge = {
 
   searchContent: (path: string, query: string, limit?: number) =>
     call<ContentHit[]>("search_content", { path, query, limit }),
+
+  getDependencyGraph: (path: string) => call<DependencyGraph>("get_dependency_graph", { path }),
 
   /** Unified search across symbols, files, and content. Results are tagged by scope. */
   search: async (

@@ -186,3 +186,34 @@ describe("bridge.searchContent", () => {
     });
   });
 });
+
+describe("bridge.getDependencyGraph", () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    mockIsTauri.mockReturnValue(true);
+  });
+
+  it("forwards the path to the get_dependency_graph command", async () => {
+    mockInvoke.mockResolvedValue({ repoRoot: "/tmp/project", nodes: [], edges: [], cycles: [] });
+
+    const result = await bridge.getDependencyGraph("/tmp/project");
+
+    expect(result).toEqual({
+      ok: true,
+      data: { repoRoot: "/tmp/project", nodes: [], edges: [], cycles: [] },
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("get_dependency_graph", { path: "/tmp/project" });
+  });
+
+  it("returns not_desktop outside the Tauri runtime", async () => {
+    mockIsTauri.mockReturnValue(false);
+
+    const result = await bridge.getDependencyGraph("/tmp/project");
+
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "not_desktop", message: expect.any(String) },
+    });
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+});

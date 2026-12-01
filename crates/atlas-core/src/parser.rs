@@ -7,10 +7,12 @@
 
 use std::path::Path;
 
+use log::{debug, info, warn};
 use tree_sitter::{Language, Node, Parser};
 use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use crate::error::{AtlasError, Result};
+use crate::graph::{EdgeKind, RawModuleEdge};
 use crate::model::{Symbol, SymbolKind};
 
 /// Node kinds that act as symbol containers (can enclose other symbols).
@@ -73,17 +75,40 @@ impl SymbolExtractor {
 
     /// Select the grammar for `file_path` and extract its symbols.
     pub fn extract(&mut self, source: &str, file_path: &str) -> (Vec<Symbol>, bool) {
+        debug!(
+            target: "atlas::parser",
+            "extracting symbols from {} ({} bytes)",
+            file_path,
+            source.len()
+        );
         let Some(language) = language_for_path(file_path) else {
+            debug!(
+                target: "atlas::parser",
+                "no language for file {}",
+                file_path
+            );
             return (vec![], false);
         };
         if let Err(_e) = self.parser.set_language(&language) {
             // Unsupported language / version mismatch: no symbols, parse failed.
+            warn!(
+                target: "atlas::parser",
+                "failed to set tree-sitter language for {}",
+                file_path
+            );
             return (vec![], false);
         }
 
         let tree = match self.parser.parse(source, None) {
             Some(tree) => tree,
-            None => return (vec![], false),
+            None => {
+                warn!(
+                    target: "atlas::parser",
+                    "tree-sitter returned no tree for {}",
+                    file_path
+                );
+                return (vec![], false);
+            }
         };
 
         let mut symbols = Vec::new();
@@ -94,6 +119,12 @@ impl SymbolExtractor {
             file_path,
             &mut container_stack,
             &mut symbols,
+        );
+        info!(
+            target: "atlas::parser",
+            "extracted {} symbols from {}",
+            symbols.len(),
+            file_path
         );
         (symbols, true)
     }
@@ -140,6 +171,122 @@ impl SymbolExtractor {
         if pushed_container {
             let _ = container_stack.pop();
         }
+    }
+
+    /// Extracts raw, unresolved module dependency edges from a single source file.
+    ///
+    /// Captures the module specifier string from `import_statement` and
+    /// `export_from_clause` nodes. Returns one `RawModuleEdge` per import/re-export
+    /// statement found. Tree-sitter recovers from syntax errors, so malformed input
+    /// still yields edges where the specifier can be located.
+    pub fn extract_module_edges(&mut self, source: &str, file_path: &str) -> Vec<RawModuleEdge> {
+        debug!(
+            target: "atlas::parser",
+            "extracting module edges from {} ({} bytes)",
+            file_path,
+            source.len()
+        );
+        let Some(language) = language_for_path(file_path) else {
+            return vec![];
+        };
+        if let Err(_e) = self.parser.set_language(&language) {
+            return vec![];
+        }
+        let Some(tree) = self.parser.parse(source, None) else {
+            return vec![];
+        };
+
+        let mut edges = Vec::new();
+        let mut cursor = tree.root_node().walk();
+        for child in tree.root_node().named_children(&mut cursor) {
+            Self::collect_module_edges(child, source, file_path, &mut edges);
+        }
+        info!(
+            target: "atlas::parser",
+            "extracted {} module edges from {}",
+            edges.len(),
+            file_path
+        );
+        edges
+    }
+
+    fn collect_module_edges(
+        node: Node,
+        source: &str,
+        file_path: &str,
+        out: &mut Vec<RawModuleEdge>,
+    ) {
+        let is_module_statement = matches!(node.kind(), "import_statement" | "export_statement");
+        if is_module_statement {
+            // `export { foo };` without a `from` clause carries no module specifier,
+            // so skip statements that do not reference another module.
+            if let Some(specifier) = Self::find_module_specifier(node, source) {
+                debug!(
+                    target: "atlas::parser",
+                    "module edge {} {} {}",
+                    file_path,
+                    node.kind(),
+                    specifier
+                );
+                out.push(RawModuleEdge {
+                    source_file: file_path.to_owned(),
+                    specifier,
+                    line: node.range().start_point.row + 1,
+                    kind: match node.kind() {
+                        "import_statement" => EdgeKind::Import,
+                        "export_statement" => EdgeKind::ReExport,
+                        _ => EdgeKind::Import,
+                    },
+                    symbol: None,
+                });
+            }
+        }
+
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            Self::collect_module_edges(child, source, file_path, out);
+        }
+    }
+
+    /// Finds the module specifier string literal anywhere in a statement's subtree.
+    fn find_module_specifier(node: Node, source: &str) -> Option<String> {
+        // Prefer the dedicated `source` / `module_specifier` field when present.
+        for field in ["source", "module_specifier"] {
+            if let Some(child) = node.child_by_field_name(field.as_bytes()) {
+                return Self::string_literal_text(child, source);
+            }
+        }
+        // Otherwise recursively search descendants for a string literal.
+        Self::first_string_literal_descendant(node, source)
+    }
+
+    /// Returns the text of the first string-literal node in `node`'s subtree.
+    fn first_string_literal_descendant(node: Node, source: &str) -> Option<String> {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if child.kind() == "string_literal" || child.kind() == "string" {
+                if let Some(text) = Self::string_literal_text(child, source) {
+                    return Some(text);
+                }
+            }
+            if let Some(text) = Self::first_string_literal_descendant(child, source) {
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    /// Returns the text of a string literal node without the surrounding quotes.
+    fn string_literal_text(node: Node, source: &str) -> Option<String> {
+        let text = non_empty_text(node, source)?;
+        let trimmed = text.trim();
+        if (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('`') && trimmed.ends_with('`'))
+        {
+            return Some(trimmed[1..trimmed.len() - 1].to_owned());
+        }
+        Some(trimmed.to_owned())
     }
 }
 
@@ -448,5 +595,45 @@ mod tests {
         let mut ext = SymbolExtractor::new().unwrap();
         let (symbols, _ok) = ext.extract("const x = 1;", "app.js");
         assert!(symbols.is_empty());
+    }
+
+    #[test]
+    fn extracts_import_module_edges() {
+        let mut ext = SymbolExtractor::new().unwrap();
+        let edges = ext.extract_module_edges(
+            "import { foo } from './bar';\nimport * as ns from './baz';\nimport defaultExport from './qux';\n",
+            "app.ts",
+        );
+        let specifiers: Vec<&str> = edges.iter().map(|e| e.specifier.as_str()).collect();
+        assert!(specifiers.contains(&"./bar"));
+        assert!(specifiers.contains(&"./baz"));
+        assert!(specifiers.contains(&"./qux"));
+        assert!(
+            edges
+                .iter()
+                .all(|e| e.kind == crate::graph::EdgeKind::Import)
+        );
+        assert!(edges.iter().all(|e| e.source_file == "app.ts"));
+        assert_eq!(edges[0].line, 1);
+        assert_eq!(edges[1].line, 2);
+    }
+
+    #[test]
+    fn extracts_re_export_module_edges() {
+        let mut ext = SymbolExtractor::new().unwrap();
+        let edges = ext.extract_module_edges(
+            "export { foo } from './bar';\nexport * from './baz';\n",
+            "app.ts",
+        );
+        let kinds: Vec<crate::graph::EdgeKind> = edges.iter().map(|e| e.kind).collect();
+        assert!(kinds.contains(&crate::graph::EdgeKind::ReExport));
+        assert_eq!(edges.len(), 2);
+    }
+
+    #[test]
+    fn non_ts_extension_yields_no_module_edges() {
+        let mut ext = SymbolExtractor::new().unwrap();
+        let edges = ext.extract_module_edges("import { foo } from './bar';\n", "app.js");
+        assert!(edges.is_empty());
     }
 }

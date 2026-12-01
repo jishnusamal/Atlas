@@ -6,13 +6,13 @@
 
 use std::path::Path;
 
-use atlas_core::{Symbol, SymbolKind};
+use atlas_core::{EdgeKind, RawModuleEdge, Symbol, SymbolKind};
 use rusqlite::Connection;
 use serde::Serialize;
 
 /// Current index schema version. Bump this when the schema changes and add a
 /// migration in [`IndexStore::open`].
-const INDEX_SCHEMA_VERSION: &str = "2";
+const INDEX_SCHEMA_VERSION: &str = "3";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -48,6 +48,16 @@ CREATE TABLE IF NOT EXISTS symbols (
     parent_name  TEXT,
     parent_kind  TEXT,
     is_export    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS module_edges (
+    repo_id     INTEGER NOT NULL,
+    source_file TEXT NOT NULL,
+    specifier   TEXT NOT NULL,
+    line        INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    symbol      TEXT,
+    UNIQUE (repo_id, source_file, specifier, line)
 );
 
 CREATE TABLE IF NOT EXISTS index_status (
@@ -94,6 +104,22 @@ pub struct SymbolRow {
     pub parent_name: Option<String>,
     pub parent_kind: Option<String>,
     pub is_export: bool,
+}
+
+/// A persisted raw (unresolved) module dependency edge.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleEdgeRow {
+    /// File containing the import/export statement (relative to repo root).
+    pub source_file: String,
+    /// The module specifier string as written in source.
+    pub specifier: String,
+    /// 1-based line of the statement.
+    pub line: i64,
+    /// Import or re-export.
+    pub kind: String,
+    /// Optional imported/exported symbol name.
+    pub symbol: Option<String>,
 }
 
 /// A persisted indexing status for a repository.
@@ -288,6 +314,7 @@ impl IndexStore {
             if self.fts_available {
                 let _ = tx.execute("DELETE FROM code_fts WHERE repo_id = ?1", (repo_id,));
             }
+            tx.execute("DELETE FROM module_edges WHERE repo_id = ?1", (repo_id,))?;
             tx.execute("DELETE FROM index_status WHERE repo_id = ?1", (repo_id,))?;
             tx.execute(
                 "DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE repo_id = ?1)",
@@ -311,6 +338,21 @@ impl IndexStore {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Query the relative paths of all indexed files for a repository.
+    pub fn get_files(&self, repo_id: i64) -> rusqlite::Result<Vec<String>> {
+        let mut rows: Vec<String> = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT relative_path FROM files
+             WHERE repo_id = ?1
+             ORDER BY relative_path",
+        )?;
+        let iter = stmt.query_map((repo_id,), |r| r.get(0))?;
+        for path in iter {
+            rows.push(path?);
+        }
+        Ok(rows)
     }
 
     /// Query the indexing status for a repository root path.
@@ -400,6 +442,58 @@ impl IndexStore {
                     rows.push(symbol?);
                 }
             }
+        }
+        Ok(rows)
+    }
+
+    /// Replace all persisted module edges for a repository within a transaction.
+    pub fn save_module_edges(
+        &mut self,
+        repo_id: i64,
+        edges: &[RawModuleEdge],
+    ) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM module_edges WHERE repo_id = ?1", (repo_id,))?;
+        let mut stmt = tx.prepare(
+            "INSERT INTO module_edges
+             (repo_id, source_file, specifier, line, kind, symbol)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for edge in edges {
+            stmt.execute((
+                repo_id,
+                &edge.source_file,
+                &edge.specifier,
+                edge.line as i64,
+                edge_kind_to_str(edge.kind),
+                edge.symbol.as_deref(),
+            ))?;
+        }
+        drop(stmt);
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Query persisted raw module edges for a repository.
+    pub fn get_module_edges(&self, repo_id: i64) -> rusqlite::Result<Vec<ModuleEdgeRow>> {
+        let mut rows: Vec<ModuleEdgeRow> = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT source_file, specifier, line, kind, symbol
+             FROM module_edges
+             WHERE repo_id = ?1
+             ORDER BY source_file, line, specifier",
+        )?;
+        let iter = stmt.query_map((repo_id,), |r| {
+            Ok(ModuleEdgeRow {
+                source_file: r.get(0)?,
+                specifier: r.get(1)?,
+                line: r.get(2)?,
+                kind: r.get(3)?,
+                symbol: r.get(4)?,
+            })
+        })?;
+        for edge in iter {
+            rows.push(edge?);
         }
         Ok(rows)
     }
@@ -529,6 +623,14 @@ fn symbol_kind_to_str(kind: SymbolKind) -> &'static str {
         SymbolKind::Variable => "variable",
         SymbolKind::Import => "import",
         SymbolKind::Export => "export",
+    }
+}
+
+fn edge_kind_to_str(kind: EdgeKind) -> &'static str {
+    match kind {
+        EdgeKind::Import => "import",
+        EdgeKind::ReExport => "re_export",
+        EdgeKind::SymbolRef => "symbol_ref",
     }
 }
 

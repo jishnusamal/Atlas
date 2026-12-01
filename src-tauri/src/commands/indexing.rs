@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use atlas_core::{IndexOptions, IndexStatus, Indexer, ProgressEvent};
+use atlas_core::{IndexOptions, IndexStatus, Indexer, ProgressEvent, RawModuleEdge};
 use serde::Serialize;
 use tauri::State;
 
@@ -80,6 +80,7 @@ async fn index_inner(state: &IndexingState, path: &str) -> Result<IndexingResult
             let mut symbols_seen = 0usize;
             let store_for_symbols = store.clone();
             let store_for_progress = store.clone();
+            let mut all_edges: Vec<RawModuleEdge> = Vec::new();
 
             let result = indexer.index(
                 Path::new(&path_owned),
@@ -98,6 +99,9 @@ async fn index_inner(state: &IndexingState, path: &str) -> Result<IndexingResult
                         return;
                     };
                     let _ = store.replace_symbols_for_file(file_id, content, symbols);
+                },
+                |_file_path, edges| {
+                    all_edges.extend(edges.to_vec());
                 },
                 move |event| match event {
                     ProgressEvent::FileIndexed { symbol_count, .. } => {
@@ -145,6 +149,8 @@ async fn index_inner(state: &IndexingState, path: &str) -> Result<IndexingResult
                 result.files as i64,
                 result.symbols as i64,
             );
+            // Persist the raw module edges extracted during indexing.
+            let _ = store.save_module_edges(repo_id, &all_edges);
             drop(store);
 
             Ok(result)

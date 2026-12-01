@@ -1,23 +1,13 @@
 //! Logging setup.
 //!
-//! Logs go to stdout (development), the platform log directory (support), and
-//! the webview console so frontend and backend events share a timeline.
+//! Logs go to `logs/atlas.log` (created next to the working directory) and to
+//! stdout so frontend and backend events share a timeline. The analysis engine
+//! (`atlas-core`) emits [`log`] records; this module installs the concrete
+//! logger that receives them.
 
-use tauri_plugin_log::{Target, TargetKind};
+use std::path::PathBuf;
 
-/// Build the log plugin used by the application.
-pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri_plugin_log::Builder::new()
-        .level(log::LevelFilter::Info)
-        .targets([
-            Target::new(TargetKind::Stdout),
-            Target::new(TargetKind::LogDir {
-                file_name: Some("atlas".into()),
-            }),
-            Target::new(TargetKind::Webview),
-        ])
-        .build()
-}
+pub use crate::file_logger::init;
 
 /// Record a startup banner once the application is ready.
 pub fn record_startup(app: &tauri::AppHandle) {
@@ -30,4 +20,5 @@ pub fn record_startup(app: &tauri::AppHandle) {
         app.config().identifier,
         std::env::consts::OS,
     );
+    log::info!(target: "atlas", "log directory: {}", PathBuf::from("logs").join("atlas.log").display());
 }

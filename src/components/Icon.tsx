@@ -117,3 +117,20 @@ export function IconCode(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function IconGraph(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M5 12h1a1 1 0 0 1 0 2H5a1 1 0 0 1 0-2m10 0h1a1 1 0 0 1 0 2h-1a1 1 0 0 1 0-2m-7-4h1a1 1 0 0 1 0 2H6a1 1 0 0 1 0-2m7 0h1a1 1 0 0 1 0 2h-1a1 1 0 0 1 0-2m-7 8h1a1 1 0 0 1 0 2H6a1 1 0 0 1 0-2m7 8h1a1 1 0 0 1 0 2h-1a1 1 0 0 1 0-2" />
+    </svg>
+  );
+}

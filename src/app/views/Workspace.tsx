@@ -47,7 +47,7 @@ export function Workspace() {
     const trimmed = path.trim();
     if (!trimmed) return;
     setPendingRepository(trimmed);
-    setActiveView("repository");
+    setActiveView("explorer");
   };
 
   const recent = getRecentRepositories();
@@ -161,7 +161,7 @@ export function Workspace() {
                   className="button button-outline"
                   onClick={() => {
                     setPendingRepository(repo.path);
-                    setActiveView("repository");
+                    setActiveView("explorer");
                   }}
                 >
                   Open

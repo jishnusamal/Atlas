@@ -23,20 +23,6 @@ export function RepositoryOverview() {
     if (!result.ok) setError(result.error);
   }, [repoPath]);
 
-  const handleIndex = useCallback(async () => {
-    if (!repoPath) return;
-    setError(null);
-    setIndexing(true);
-    const result = await bridge.indexRepository(repoPath);
-    setIndexing(false);
-    if (!mountedRef.current) return;
-    if (result.ok) {
-      loadOverview();
-    } else {
-      setError(result.error);
-    }
-  }, [repoPath, loadOverview]);
-
   const handleReanalyse = useCallback(async () => {
     if (!repoPath) return;
     setError(null);
@@ -59,9 +45,16 @@ export function RepositoryOverview() {
   const handleOpenFile = useCallback(
     (relativePath: string) => {
       setSelectedLocation({ repositoryPath: repoPath, relativePath, line: 1 });
-      setActiveView("repository");
+      setActiveView("explorer");
     },
     [repoPath, setSelectedLocation, setActiveView],
+  );
+
+  const handleOpenView = useCallback(
+    (view: string) => {
+      setActiveView(view as any);
+    },
+    [setActiveView],
   );
 
   useEffect(() => {
@@ -78,64 +71,28 @@ export function RepositoryOverview() {
     loadOverview();
   }, [repoPath, loadOverview]);
 
-  const totalFiles = data?.repo.file_count ?? 0;
-  const totalDirectories = data?.repo.directory_count ?? 0;
-  const totalSymbols = data?.total_symbols ?? 0;
-  const totalDeps = data?.dependency_stats.total ?? 0;
-  const cycleCount = data?.dependency_stats.cycle_count ?? 0;
-  const indexed = data?.index_status?.status === "complete";
-  const indexStatus = data?.index_status?.status ?? "not_indexed";
-
-  const languageStats = useMemo(() => {
-    const totalFilesF = Math.max(totalFiles, 1);
-    return data?.languages.map((lang) => ({
-      ...lang,
-      percent: Math.round((lang.files / totalFilesF) * 100 * 10) / 10,
-    }));
-  }, [data?.languages, totalFiles]);
-
-  const topLanguages = useMemo(() => {
-    return (languageStats ?? []).slice(0, 8);
-  }, [languageStats]);
-
   if (!repoPath) {
     return (
       <div className="overview">
-        <h1 className="overview-title">Repository Overview</h1>
+        <h1 className="overview-title">Repository Dashboard</h1>
         <p className="overview-sub">
-          Analyse a repository to see its structure, symbols, and dependencies.
+          Open a repository to see its structure, symbols, and dependencies.
         </p>
-        <Panel title="Index a repository">
+        <Panel title="Open a repository">
           <p className="muted">
-            Choose a folder in Explore Workspace and run Analyse to populate this overview.
+            Use the Welcome screen or the repository switcher in the sidebar to open a folder.
           </p>
         </Panel>
       </div>
     );
   }
 
-  if (!indexed && !indexing && !data) {
+  if (!data) {
     return (
       <div className="overview">
-        <h1 className="overview-title">Repository Overview</h1>
-        <Panel title="Index a repository">
-          <div className="overview-toolbar">
-            <input
-              className="overview-input"
-              placeholder="Repository root path"
-              value={repoPath}
-              onChange={(event) => setRepoPath(event.currentTarget.value)}
-            />
-            <button className="button" disabled={indexing || !repoPath} onClick={handleIndex}>
-              {indexing ? "Indexing&hellip;" : "Index"}
-            </button>
-            {indexing && (
-              <button className="button button-secondary" onClick={handleCancel}>
-                Cancel
-              </button>
-            )}
-          </div>
-          <p className="muted">No index yet for this repository. Index it to build the overview.</p>
+        <h1 className="overview-title">Repository Dashboard</h1>
+        <Panel title="Loading repository">
+          <p className="muted">Loading repository data&hellip;</p>
         </Panel>
       </div>
     );
@@ -144,14 +101,32 @@ export function RepositoryOverview() {
   if (error) {
     return (
       <div className="overview">
-        <h1 className="overview-title">Repository Overview</h1>
+        <h1 className="overview-title">Repository Dashboard</h1>
         <div className="alert alert-error">{error.message}</div>
       </div>
     );
   }
 
-  const repo = data!.repo;
-  const status = data!.index_status;
+  const repo = data.repo;
+  const status = data.index_status;
+  const indexed = status?.status === "complete";
+  const indexStatus = status?.status ?? "not_indexed";
+  const totalFiles = repo.file_count;
+  const totalDirectories = repo.directory_count;
+  const totalSymbols = data.total_symbols;
+  const totalDeps = data.dependency_stats.total;
+  const cycleCount = data.dependency_stats.cycle_count;
+
+  const languageStats = useMemo(() => {
+    const totalFilesF = Math.max(totalFiles, 1);
+    return data.languages.map((lang) => ({
+      ...lang,
+      percent: Math.round((lang.files / totalFilesF) * 100 * 10) / 10,
+    }));
+  }, [data.languages, totalFiles]);
+
+  const topLanguages = languageStats.slice(0, 8);
+  const topSymbols = (data.symbol_kind_counts ?? []).slice(0, 6);
 
   return (
     <div className="overview">
@@ -172,7 +147,7 @@ export function RepositoryOverview() {
         </div>
         <div className="overview-header-actions">
           <button className="button button-primary" disabled={indexing} onClick={handleReanalyse}>
-            {indexing ? "Reanalysing&hellip;" : "Reanalyse"}
+            {indexing ? "Reanalysing&hellip;" : "Re-index"}
           </button>
           {indexing && (
             <button className="button button-secondary" onClick={handleCancel}>
@@ -182,7 +157,25 @@ export function RepositoryOverview() {
         </div>
       </div>
 
-      {/* B. Repository metrics */}
+      {/* B. Quick navigation */}
+      <Panel title="Quick navigation">
+        <div className="overview-quick-nav">
+          <button className="button button-outline" onClick={() => handleOpenView("explorer")}>
+            Explorer
+          </button>
+          <button className="button button-outline" onClick={() => handleOpenView("architecture")}>
+            Architecture
+          </button>
+          <button className="button button-outline" onClick={() => handleOpenView("symbols")}>
+            Symbols
+          </button>
+          <button className="button button-outline" onClick={() => handleOpenView("impact")}>
+            Impact
+          </button>
+        </div>
+      </Panel>
+
+      {/* C. Repository metrics */}
       <Panel title="Metrics">
         <div className="overview-metrics">
           <div className="metric">
@@ -210,14 +203,14 @@ export function RepositoryOverview() {
               <div className="metric-value">
                 {new Date(status.updatedAt * 1000).toLocaleDateString()}
               </div>
-              <div className="metric-label">Indexed</div>
+              <div className="metric-label">Last indexed</div>
             </div>
           )}
         </div>
       </Panel>
 
-      {/* C. Languages */}
-      <Panel title="Languages">
+      {/* D. Languages */}
+      <Panel title="Detected languages">
         {topLanguages.length > 0 ? (
           <div className="language-list">
             {topLanguages.map((lang) => (
@@ -236,12 +229,28 @@ export function RepositoryOverview() {
         )}
       </Panel>
 
-      {/* D. Repository structure */}
+      {/* E. Symbols by kind */}
+      <Panel title="Symbols by kind">
+        {topSymbols.length > 0 ? (
+          <div className="symbol-kind-list">
+            {topSymbols.map((item) => (
+              <div key={item.kind} className="symbol-kind-item">
+                <span className="symbol-kind-name">{item.kind}</span>
+                <span className="symbol-kind-count">{item.count.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="muted">No symbols extracted yet.</p>
+        )}
+      </Panel>
+
+      {/* F. Repository structure */}
       <Panel title="Directory structure">
         <RepoTree repositoryPath={repoPath} onSelectFile={handleOpenFile} />
       </Panel>
 
-      {/* E. Architecture preview */}
+      {/* G. Architecture preview */}
       <Panel title="Architecture preview">
         <div className="overview-architecture">
           <div className="arch-stat">
@@ -249,15 +258,15 @@ export function RepositoryOverview() {
             <div className="arch-label">Dependencies</div>
           </div>
           <div className="arch-stat">
-            <div className="arch-value">{data!.dependency_stats.resolved.toLocaleString()}</div>
+            <div className="arch-value">{data.dependency_stats.resolved.toLocaleString()}</div>
             <div className="arch-label">Resolved</div>
           </div>
           <div className="arch-stat">
-            <div className="arch-value">{data!.dependency_stats.ambiguous.toLocaleString()}</div>
+            <div className="arch-value">{data.dependency_stats.ambiguous.toLocaleString()}</div>
             <div className="arch-label">Ambiguous</div>
           </div>
           <div className="arch-stat">
-            <div className="arch-value">{data!.dependency_stats.unresolved.toLocaleString()}</div>
+            <div className="arch-value">{data.dependency_stats.unresolved.toLocaleString()}</div>
             <div className="arch-label">Unresolved</div>
           </div>
           <div className="arch-stat">
@@ -269,32 +278,28 @@ export function RepositoryOverview() {
           <div className="overview-cycles">
             <p className="muted">Detected circular dependencies:</p>
             <ul className="cycle-list">
-              {data!.dependency_stats.cycle_count > 0 && (
-                <li className="cycle-item">
-                  {cycleCount} cycle{s(cycleCount)} detected &mdash; open the Dependency Graph to
-                  explore.
-                </li>
-              )}
+              <li className="cycle-item">
+                {cycleCount} cycle{s(cycleCount)} detected &mdash; open the Architecture screen to
+                explore.
+              </li>
             </ul>
             <button
               className="button button-secondary"
-              onClick={() => {
-                setActiveView("graph");
-              }}
+              onClick={() => handleOpenView("architecture")}
             >
-              Open dependency graph
+              Open architecture
             </button>
           </div>
         )}
       </Panel>
 
-      {/* F. Analysis summary */}
+      {/* H. Analysis summary */}
       <Panel title="Analysis summary">
         <div className="overview-summary">
           <dl className="kv">
             <div className="kv-row">
               <dt>Files indexed</dt>
-              <dd>{data?.index_status?.filesIndexed?.toLocaleString() ?? 0}</dd>
+              <dd>{status?.filesIndexed?.toLocaleString() ?? 0}</dd>
             </div>
             <div className="kv-row">
               <dt>Symbols extracted</dt>
@@ -303,37 +308,32 @@ export function RepositoryOverview() {
             <div className="kv-row">
               <dt>Dependencies resolved</dt>
               <dd>
-                {`${data!.dependency_stats.resolved.toLocaleString()} of ${totalDeps.toLocaleString()}`}
+                {`${data.dependency_stats.resolved.toLocaleString()} of ${totalDeps.toLocaleString()}`}
               </dd>
             </div>
             <div className="kv-row">
               <dt>Unresolved dependencies</dt>
-              <dd>{data!.dependency_stats.unresolved.toLocaleString()}</dd>
+              <dd>{data.dependency_stats.unresolved.toLocaleString()}</dd>
             </div>
             <div className="kv-row">
               <dt>Circular dependencies</dt>
               <dd>{cycleCount}</dd>
             </div>
-            {data?.languages.length && (
+            {data.languages.length && (
               <div className="kv-row">
                 <dt>Languages detected</dt>
                 <dd>{data.languages.length}</dd>
               </div>
             )}
           </dl>
-          <div className="symbol-kind-breakdown">
-            <h3 className="symbol-kind-title">Symbols by kind</h3>
-            <div className="symbol-kind-list">
-              {data?.symbol_kind_counts.map((item) => (
-                <div key={item.kind} className="symbol-kind-item">
-                  <span className="symbol-kind-name">{item.kind}</span>
-                  <span className="symbol-kind-count">{item.count.toLocaleString()}</span>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </Panel>
+
+      {indexing && (
+        <div className="overview-indexing">
+          <span className="spinner" /> Indexing repository&hellip;
+        </div>
+      )}
     </div>
   );
 }

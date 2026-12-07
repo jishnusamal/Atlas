@@ -25,8 +25,7 @@ interface SearchResults {
 }
 
 export function Symbols() {
-  const { setActiveView, setSelectedLocation } = useApp();
-  const [repoPath, setRepoPath] = useState("");
+  const { repositoryPath, setSelectedLocation, setActiveView } = useApp();
   const [status, setStatus] = useState<{
     status: string;
     filesIndexed: number;
@@ -47,17 +46,17 @@ export function Symbols() {
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadStatus = useCallback(async () => {
-    if (!repoPath) return;
+    if (!repositoryPath) return;
     setError(null);
-    const result = await bridge.getIndexStatus(repoPath);
+    const result = await bridge.getIndexStatus(repositoryPath);
     if (mountedRef.current) {
       if (result.ok) setStatus(result.data ?? null);
       else setError(result.error);
     }
-  }, [repoPath]);
+  }, [repositoryPath]);
 
   const runSearch = useCallback(async () => {
-    if (!repoPath) {
+    if (!repositoryPath) {
       setResults({ symbols: [], files: [], content: [] });
       return;
     }
@@ -66,7 +65,7 @@ export function Symbols() {
     const isExport =
       isExportFilter === "exported" ? true : isExportFilter === "not-exported" ? false : undefined;
     const [symbols, files, content] = await Promise.all([
-      bridge.searchSymbols(repoPath, {
+      bridge.searchSymbols(repositoryPath, {
         name: query || undefined,
         kind: kindFilter || undefined,
         directory: directoryFilter || undefined,
@@ -74,8 +73,8 @@ export function Symbols() {
         isExport,
         limit: SEARCH_LIMIT,
       }),
-      bridge.searchFiles(repoPath, query || "", SEARCH_LIMIT),
-      bridge.searchContent(repoPath, query || "", SEARCH_LIMIT),
+      bridge.searchFiles(repositoryPath, query || "", SEARCH_LIMIT),
+      bridge.searchContent(repositoryPath, query || "", SEARCH_LIMIT),
     ]);
     if (!mountedRef.current) return;
     setLoading(false);
@@ -89,13 +88,13 @@ export function Symbols() {
       files: files.data,
       content: content.data,
     });
-  }, [repoPath, query, kindFilter, directoryFilter, fileFilter, isExportFilter]);
+  }, [repositoryPath, query, kindFilter, directoryFilter, fileFilter, isExportFilter]);
 
   const handleIndex = useCallback(async () => {
-    if (!repoPath) return;
+    if (!repositoryPath) return;
     setError(null);
     setIndexing(true);
-    const result = await bridge.indexRepository(repoPath);
+    const result = await bridge.indexRepository(repositoryPath);
     setIndexing(false);
     if (mountedRef.current) {
       if (result.ok) {
@@ -105,7 +104,7 @@ export function Symbols() {
         setError(result.error);
       }
     }
-  }, [repoPath, loadStatus, runSearch]);
+  }, [repositoryPath, loadStatus, runSearch]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -115,7 +114,7 @@ export function Symbols() {
       mountedRef.current = false;
       if (searchRef.current) clearTimeout(searchRef.current);
     };
-  }, [repoPath, loadStatus, runSearch]);
+  }, [repositoryPath, loadStatus, runSearch]);
 
   const handleCancel = useCallback(async () => {
     await bridge.cancelIndexing();
@@ -123,10 +122,10 @@ export function Symbols() {
   }, []);
 
   const handleReindex = useCallback(async () => {
-    if (!repoPath) return;
+    if (!repositoryPath) return;
     setError(null);
     setIndexing(true);
-    const result = await bridge.reindexRepository(repoPath);
+    const result = await bridge.reindexRepository(repositoryPath);
     setIndexing(false);
     if (mountedRef.current) {
       if (result.ok) {
@@ -136,7 +135,7 @@ export function Symbols() {
         setError(result.error);
       }
     }
-  }, [repoPath, loadStatus, runSearch]);
+  }, [repositoryPath, loadStatus, runSearch]);
 
   const handleSearchChange = useCallback(
     (next: string) => {
@@ -155,7 +154,7 @@ export function Symbols() {
   const handleSelect = useCallback(
     (location: { repositoryPath: string; relativePath: string; line: number }) => {
       setSelectedLocation(location);
-      setActiveView("repository");
+      setActiveView("explorer");
     },
     [setSelectedLocation, setActiveView],
   );
@@ -164,58 +163,6 @@ export function Symbols() {
     scope === "symbols" ? results.symbols : scope === "files" ? results.files : results.content;
   const atLimit = currentResults.length >= SEARCH_LIMIT;
   const indexed = status?.status === "complete";
-
-  if (!repoPath) {
-    return (
-      <div className="symbols">
-        <h1 className="symbols-title">Symbols</h1>
-        <p className="symbols-sub">
-          Indexed TypeScript symbols, recovered from syntax and persisted locally.
-        </p>
-        <Panel title="Index a repository">
-          <div className="symbols-toolbar">
-            <input
-              className="symbols-input"
-              placeholder="Repository root path (e.g. /Users/you/project)"
-              value={repoPath}
-              onChange={(event) => setRepoPath(event.target.value)}
-            />
-            <button className="button" disabled={indexing || !repoPath} onClick={handleIndex}>
-              {indexing ? "Indexing&hellip;" : "Index"}
-            </button>
-            {indexing && (
-              <button className="button button-secondary" onClick={handleCancel}>
-                Cancel
-              </button>
-            )}
-          </div>
-          <p className="muted">Choose a repository and index it to make its symbols searchable.</p>
-        </Panel>
-      </div>
-    );
-  }
-
-  if (!indexed && !indexing) {
-    return (
-      <div className="symbols">
-        <h1 className="symbols-title">Symbols</h1>
-        <Panel title="Index a repository">
-          <div className="symbols-toolbar">
-            <input
-              className="symbols-input"
-              placeholder="Repository root path (e.g. /Users/you/project)"
-              value={repoPath}
-              onChange={(event) => setRepoPath(event.target.value)}
-            />
-            <button className="button" disabled={indexing || !repoPath} onClick={handleIndex}>
-              {indexing ? "Indexing&hellip;" : "Index"}
-            </button>
-          </div>
-          <p className="muted">No index yet for this repository. Index it to browse symbols.</p>
-        </Panel>
-      </div>
-    );
-  }
 
   const isExportBool =
     isExportFilter === "exported" ? true : isExportFilter === "not-exported" ? false : null;
@@ -233,6 +180,31 @@ export function Symbols() {
   const contentCount = results.content.length;
   const totalCount = symbolCount + fileCount + contentCount;
 
+  if (!repositoryPath) {
+    return (
+      <div className="symbols">
+        <h1 className="symbols-title">Symbols</h1>
+        <p className="symbols-sub">Open a repository to browse its indexed TypeScript symbols.</p>
+      </div>
+    );
+  }
+
+  if (!indexed && !indexing) {
+    return (
+      <div className="symbols">
+        <h1 className="symbols-title">Symbols</h1>
+        <Panel title="Index a repository">
+          <div className="symbols-toolbar">
+            <button className="button" disabled={indexing || !repositoryPath} onClick={handleIndex}>
+              {indexing ? "Indexing&hellip;" : "Index"}
+            </button>
+          </div>
+          <p className="muted">No index yet for this repository. Index it to browse symbols.</p>
+        </Panel>
+      </div>
+    );
+  }
+
   return (
     <div className="symbols">
       <h1 className="symbols-title">Symbols</h1>
@@ -240,15 +212,9 @@ export function Symbols() {
         Search indexed TypeScript symbols, filenames, and file contents.
       </p>
 
-      <Panel title="Index a repository">
+      <Panel title="Indexing status">
         <div className="symbols-toolbar">
-          <input
-            className="symbols-input"
-            placeholder="Repository root path (e.g. /Users/you/project)"
-            value={repoPath}
-            onChange={(event) => setRepoPath(event.target.value)}
-          />
-          <button className="button" disabled={indexing || !repoPath} onClick={handleIndex}>
+          <button className="button" disabled={indexing} onClick={handleIndex}>
             {indexing ? "Indexing&hellip;" : "Index"}
           </button>
           {indexing && (
@@ -372,184 +338,202 @@ export function Symbols() {
         </div>
       </Panel>
 
-      <Panel title="Results">
-        <div className="symbols-tabs">
-          <button
-            className={`symbols-tab ${scope === "symbols" ? "symbols-tab-active" : ""}`}
-            onClick={() => setScope("symbols")}
-          >
-            Symbols <span className="symbols-tab-count">({symbolCount})</span>
-          </button>
-          <button
-            className={`symbols-tab ${scope === "files" ? "symbols-tab-active" : ""}`}
-            onClick={() => setScope("files")}
-          >
-            Files <span className="symbols-tab-count">({fileCount})</span>
-          </button>
-          <button
-            className={`symbols-tab ${scope === "content" ? "symbols-tab-active" : ""}`}
-            onClick={() => setScope("content")}
-          >
-            Contents <span className="symbols-tab-count">({contentCount})</span>
-          </button>
-        </div>
+      <div className="symbols-shell">
+        <Panel title="Results">
+          <div className="symbols-tabs">
+            <button
+              className={`symbols-tab ${scope === "symbols" ? "symbols-tab-active" : ""}`}
+              onClick={() => setScope("symbols")}
+            >
+              Symbols <span className="symbols-tab-count">({symbolCount})</span>
+            </button>
+            <button
+              className={`symbols-tab ${scope === "files" ? "symbols-tab-active" : ""}`}
+              onClick={() => setScope("files")}
+            >
+              Files <span className="symbols-tab-count">({fileCount})</span>
+            </button>
+            <button
+              className={`symbols-tab ${scope === "content" ? "symbols-tab-active" : ""}`}
+              onClick={() => setScope("content")}
+            >
+              Contents <span className="symbols-tab-count">({contentCount})</span>
+            </button>
+          </div>
 
-        {loading && <p className="muted">Searching&hellip;</p>}
+          {loading && <p className="muted">Searching&hellip;</p>}
 
-        {error && (
-          <p className="error">
-            {error.code}: {error.message}
-          </p>
-        )}
+          {error && (
+            <p className="error">
+              {error.code}: {error.message}
+            </p>
+          )}
 
-        {!loading && !error && totalCount === 0 && (
-          <p className="muted symbols-empty">
-            No results matching <strong>"{query}"</strong>. Try a different term or clear the
-            filters.
-          </p>
-        )}
+          {!loading && !error && totalCount === 0 && (
+            <p className="muted symbols-empty">
+              No results matching <strong>"{query}"</strong>. Try a different term or clear the
+              filters.
+            </p>
+          )}
 
-        {!loading && !error && totalCount > 0 && (
-          <>
-            {atLimit && (
-              <p className="muted symbols-limit">
-                Showing the first {SEARCH_LIMIT} matches across all scopes.
-              </p>
-            )}
-            {scope === "symbols" ? (
-              <table className="symbols-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Kind</th>
-                    <th>File</th>
-                    <th>Lines</th>
-                    <th>Parent</th>
-                    <th className="numeric">Export</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredSymbols.map((symbol) => (
-                    <tr
-                      key={`${symbol.filePath}:${symbol.startLine}:${symbol.name}`}
-                      className="symbols-row"
-                      onClick={() => {
-                        setSelectedSymbol(symbol);
-                        handleSelect({
-                          repositoryPath: repoPath,
-                          relativePath: symbol.filePath,
-                          line: symbol.startLine,
-                        });
-                      }}
-                    >
-                      <td>{symbol.name}</td>
-                      <td>{symbol.kind}</td>
-                      <td>{symbol.filePath}</td>
-                      <td>
-                        {symbol.startLine}&ndash;{symbol.endLine}
-                      </td>
-                      <td>{symbol.parentName ?? "&mdash;"}</td>
-                      <td className="numeric">{symbol.isExport ? "\u2713" : "&mdash;"}</td>
+          {!loading && !error && totalCount > 0 && (
+            <>
+              {atLimit && (
+                <p className="muted symbols-limit">
+                  Showing the first {SEARCH_LIMIT} matches across all scopes.
+                </p>
+              )}
+              {scope === "symbols" ? (
+                <table className="symbols-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Kind</th>
+                      <th>File</th>
+                      <th>Lines</th>
+                      <th>Parent</th>
+                      <th className="numeric">Export</th>
                     </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSymbols.map((symbol) => (
+                      <tr
+                        key={`${symbol.filePath}:${symbol.startLine}:${symbol.name}`}
+                        className="symbols-row"
+                        onClick={() => {
+                          setSelectedSymbol(symbol);
+                          handleSelect({
+                            repositoryPath: repositoryPath,
+                            relativePath: symbol.filePath,
+                            line: symbol.startLine,
+                          });
+                        }}
+                      >
+                        <td>{symbol.name}</td>
+                        <td>{symbol.kind}</td>
+                        <td>{symbol.filePath}</td>
+                        <td>
+                          {symbol.startLine}&ndash;{symbol.endLine}
+                        </td>
+                        <td>{symbol.parentName ?? "&mdash;"}</td>
+                        <td className="numeric">{symbol.isExport ? "\u2713" : "&mdash;"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : scope === "files" ? (
+                <ul className="symbols-list">
+                  {results.files.map((filePath) => (
+                    <li
+                      key={filePath}
+                      className="symbols-list-item"
+                      onClick={() =>
+                        handleSelect({
+                          repositoryPath: repositoryPath,
+                          relativePath: filePath,
+                          line: 1,
+                        })
+                      }
+                    >
+                      {filePath}
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            ) : scope === "files" ? (
-              <ul className="symbols-list">
-                {results.files.map((filePath) => (
-                  <li
-                    key={filePath}
-                    className="symbols-list-item"
-                    onClick={() =>
-                      handleSelect({ repositoryPath: repoPath, relativePath: filePath, line: 1 })
-                    }
-                  >
-                    {filePath}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <ul className="symbols-list">
-                {results.content.map((hit) => (
-                  <li
-                    key={`${hit.filePath}:${hit.score}`}
-                    className="symbols-list-item"
-                    onClick={() =>
-                      handleSelect({
-                        repositoryPath: repoPath,
-                        relativePath: hit.filePath,
-                        line: 1,
-                      })
-                    }
-                  >
-                    <div className="symbols-content-path">{hit.filePath}</div>
-                    <div
-                      className="symbols-content-snippet"
-                      dangerouslySetInnerHTML={{ __html: hit.snippet }}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </Panel>
+                </ul>
+              ) : (
+                <ul className="symbols-list">
+                  {results.content.map((hit) => (
+                    <li
+                      key={`${hit.filePath}:${hit.score}`}
+                      className="symbols-list-item"
+                      onClick={() =>
+                        handleSelect({
+                          repositoryPath: repositoryPath,
+                          relativePath: hit.filePath,
+                          line: 1,
+                        })
+                      }
+                    >
+                      <div className="symbols-content-path">{hit.filePath}</div>
+                      <div
+                        className="symbols-content-snippet"
+                        dangerouslySetInnerHTML={{ __html: hit.snippet }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Panel>
 
-      {selectedSymbol && (
-        <Panel title="Symbol details">
-          <dl className="kv">
-            <div className="kv-row">
-              <dt>Name</dt>
-              <dd>{selectedSymbol.name}</dd>
-            </div>
-            <div className="kv-row">
-              <dt>Kind</dt>
-              <dd>{selectedSymbol.kind}</dd>
-            </div>
-            <div className="kv-row">
-              <dt>File</dt>
-              <dd>{selectedSymbol.filePath}</dd>
-            </div>
-            <div className="kv-row">
-              <dt>Lines</dt>
-              <dd>
-                {selectedSymbol.startLine}&ndash;{selectedSymbol.endLine}
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>Columns</dt>
-              <dd>
-                {selectedSymbol.startColumn}&ndash;{selectedSymbol.endColumn}
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>Parent</dt>
-              <dd>{selectedSymbol.parentName ?? "&mdash;"}</dd>
-            </div>
-            <div className="kv-row">
-              <dt>Exported</dt>
-              <dd>{selectedSymbol.isExport ? "Yes" : "No"}</dd>
-            </div>
-          </dl>
-          <p className="muted symbols-note">
-            Symbols are extracted syntactically (names, locations, parent/container and export
-            status). Type information and relationships are not resolved, so no call-graph or type
-            certainty is implied.
-          </p>
-          <button
-            className="button"
-            onClick={() =>
+        {selectedSymbol && (
+          <SymbolDetailsPanel
+            symbol={selectedSymbol}
+            onOpenSource={() => {
               handleSelect({
-                repositoryPath: repoPath,
+                repositoryPath: repositoryPath,
                 relativePath: selectedSymbol.filePath,
                 line: selectedSymbol.startLine,
-              })
-            }
-          >
-            Open source
-          </button>
-        </Panel>
-      )}
+              });
+            }}
+          />
+        )}
+      </div>
     </div>
+  );
+}
+
+function SymbolDetailsPanel({
+  symbol,
+  onOpenSource,
+}: {
+  symbol: SymbolRow;
+  onOpenSource: () => void;
+}) {
+  return (
+    <Panel title="Symbol details">
+      <dl className="kv">
+        <div className="kv-row">
+          <dt>Name</dt>
+          <dd>{symbol.name}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>Kind</dt>
+          <dd>{symbol.kind}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>File</dt>
+          <dd className="file-path">{symbol.filePath}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>Lines</dt>
+          <dd>
+            {symbol.startLine}&ndash;{symbol.endLine}
+          </dd>
+        </div>
+        <div className="kv-row">
+          <dt>Columns</dt>
+          <dd>
+            {symbol.startColumn}&ndash;{symbol.endColumn}
+          </dd>
+        </div>
+        <div className="kv-row">
+          <dt>Parent</dt>
+          <dd>{symbol.parentName ?? "&mdash;"}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>Exported</dt>
+          <dd>{symbol.isExport ? "Yes" : "No"}</dd>
+        </div>
+      </dl>
+      <p className="muted symbols-note">
+        Symbols are extracted syntactically (names, locations, parent/container and export status).
+        Type information and relationships are not resolved, so no call-graph or type certainty is
+        implied.
+      </p>
+      <button className="button" onClick={onOpenSource}>
+        Open source
+      </button>
+    </Panel>
   );
 }

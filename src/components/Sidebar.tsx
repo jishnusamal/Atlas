@@ -1,89 +1,90 @@
-import { ViewId } from "@/app/navigation";
-import { IconBranch, IconCode, IconFolder, IconGraph, IconLayout } from "@/components/Icon";
+import { useApp } from "@/app/AppContext";
+import { PRIMARY_VIEWS, SETTINGS_VIEWS, VIEWS, type ViewId } from "@/app/navigation";
 
-export function Sidebar({
-  activeView,
-  onSelect,
-}: {
+interface SidebarProps {
   activeView: ViewId;
   onSelect: (id: ViewId) => void;
-}) {
+}
+
+export function Sidebar({ activeView, onSelect }: SidebarProps) {
+  const { repositoryPath, repoInfo, setRepositoryPath, setRepoInfo } = useApp();
+
+  const handleSwitch = () => {
+    setRepositoryPath(null);
+    setRepoInfo(null);
+    onSelect("welcome");
+  };
+
+  const handleOpen = async () => {
+    const { bridge } = await import("@/lib/tauri/client");
+    const picked = await bridge.pickDirectory();
+    if (!picked.ok || !picked.data) return;
+    const opened = await bridge.openRepository(picked.data);
+    if (opened.ok) {
+      setRepositoryPath(picked.data);
+      setRepoInfo(opened.data);
+      onSelect("overview");
+    }
+  };
+
+  const groupItems = (group: { label: string; views: ViewId[] }) => (
+    <>
+      <div className="sidebar-group-label">{group.label}</div>
+      {group.views.map((id) => {
+        const view = VIEWS[id];
+        const Icon = view.icon;
+        const active = activeView === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="link"
+            aria-current={active ? "page" : undefined}
+            aria-label={active ? `${view.label}, current view` : view.label}
+            className={active ? "sidebar-item sidebar-item-active" : "sidebar-item"}
+            onClick={() => onSelect(id)}
+          >
+            <Icon className="sidebar-item-icon" />
+            <span className="sidebar-item-label">{view.label}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+
   return (
     <nav className="sidebar" aria-label="Main navigation">
       <div className="sidebar-brand">
         <div className="sidebar-mark">A</div>
         <div className="sidebar-words">
           <div className="sidebar-name">Atlas</div>
-          {/* <div className="sidebar-sub">Codebase Studio</div> */}
+          <div className="sidebar-sub">Codebase Studio</div>
         </div>
       </div>
 
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "workspace" ? "page" : undefined}
-        aria-label={
-          activeView === "workspace" ? "Explore workspace, current view" : "Explore workspace"
-        }
-        className={activeView === "workspace" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("workspace")}
-      >
-        <IconFolder className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Explore workspace</span>
-      </button>
+      <div className="sidebar-repo">
+        <div className="sidebar-repo-label">Repository</div>
+        {repositoryPath && repoInfo ? (
+          <div className="sidebar-repo-info" onClick={handleSwitch} role="button" tabIndex={0}>
+            <div className="sidebar-repo-name">{repoInfo.name}</div>
+            <div className="sidebar-repo-path" title={repoInfo.root}>
+              {repoInfo.root}
+            </div>
+          </div>
+        ) : (
+          <div className="sidebar-repo-empty">
+            <p className="sidebar-repo-empty-text">No repository open</p>
+            <button className="button button-primary button-small" onClick={handleOpen}>
+              Open repository
+            </button>
+          </div>
+        )}
+      </div>
 
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "overview" ? "page" : undefined}
-        aria-label={activeView === "overview" ? "Overview, current view" : "Overview"}
-        className={activeView === "overview" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("overview")}
-      >
-        <IconLayout className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Overview</span>
-      </button>
-
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "repository" ? "page" : undefined}
-        aria-label={activeView === "repository" ? "Repository, current view" : "Repository"}
-        className={
-          activeView === "repository" ? "sidebar-item sidebar-item-active" : "sidebar-item"
-        }
-        onClick={() => onSelect("repository")}
-      >
-        <IconBranch className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Repository</span>
-      </button>
-
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "symbols" ? "page" : undefined}
-        aria-label={activeView === "symbols" ? "Symbols, current view" : "Symbols"}
-        className={activeView === "symbols" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("symbols")}
-      >
-        <IconCode className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Symbols</span>
-      </button>
-
-      <button
-        type="button"
-        role="link"
-        aria-current={activeView === "graph" ? "page" : undefined}
-        aria-label={activeView === "graph" ? "Dependency graph, current view" : "Dependency graph"}
-        className={activeView === "graph" ? "sidebar-item sidebar-item-active" : "sidebar-item"}
-        onClick={() => onSelect("graph")}
-      >
-        <IconGraph className="sidebar-item-icon" />
-        <span className="sidebar-item-label">Dependency graph</span>
-      </button>
+      {groupItems({ label: "Navigation", views: PRIMARY_VIEWS })}
+      {groupItems({ label: "Settings", views: SETTINGS_VIEWS })}
 
       <div className="sidebar-spacer" />
-
       <div className="sidebar-footer">
         <div className="sidebar-footer-line">Local-first</div>
         <div className="sidebar-footer-line">v0.1.0</div>

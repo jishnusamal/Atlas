@@ -269,7 +269,7 @@ export function Graph() {
       relativePath: filePath,
       line: selectedNode.startLine ?? 1,
     });
-    setActiveView("repository");
+    setActiveView("explorer");
   }, [selectedNode, repoPath, setSelectedLocation, setActiveView]);
 
   const handleToggleFocus = useCallback(() => {

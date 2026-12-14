@@ -94,6 +94,9 @@ export function Architecture() {
   const [nodeKindFilter, setNodeKindFilter] = useState<"all" | "repository" | "file" | "symbol">(
     "all",
   );
+  const [edgeKindFilter, setEdgeKindFilter] = useState<
+    "all" | "import" | "re_export" | "symbol_ref"
+  >("all");
   const [resolutionFilter, setResolutionFilter] = useState<
     "all" | "resolved" | "ambiguous" | "unresolved"
   >("all");
@@ -165,11 +168,22 @@ export function Architecture() {
     let candidates = new Set(reactFlowNodes.map((n) => n.id));
     candidates.add(REPO_NODE_ID);
 
+    // Graph level filtering: repository / module / file / symbol.
+    // "module" and "file" both surface file nodes, since the engine indexes
+    // files rather than a separate module abstraction.
+    if (graphLevel === "repository") {
+      candidates = new Set([REPO_NODE_ID]);
+    } else if (graphLevel === "symbol") {
+      candidates = new Set([...candidates].filter((id) => byId.get(id)?.data.kind === "symbol"));
+    } else {
+      candidates = new Set([...candidates].filter((id) => byId.get(id)?.data.kind === "file"));
+    }
+
     if (nodeKindFilter !== "all") {
       candidates = new Set(
         [...candidates].filter((id) => {
           const node = byId.get(id);
-          return node?.data.kind === nodeKindFilter || id === REPO_NODE_ID;
+          return node?.data.kind === nodeKindFilter;
         }),
       );
     }
@@ -200,10 +214,11 @@ export function Architecture() {
     if (!graph) return [];
     return graph.edges.filter((edge) => {
       if (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target)) return false;
+      if (edgeKindFilter !== "all" && edge.kind !== edgeKindFilter) return false;
       if (resolutionFilter !== "all" && edge.resolution !== resolutionFilter) return false;
       return true;
     });
-  }, [graph, visibleNodeIds, resolutionFilter]);
+  }, [graph, visibleNodeIds, edgeKindFilter, resolutionFilter]);
 
   useEffect(() => {
     if (reactFlowInstance.current) {
@@ -219,6 +234,16 @@ export function Architecture() {
   const nodeEdges = useMemo(() => {
     if (!selectedNodeId || !graph) return [];
     return graph.edges.filter((e) => e.source === selectedNodeId || e.target === selectedNodeId);
+  }, [selectedNodeId, graph]);
+
+  const connectedNodes = useMemo(() => {
+    if (!selectedNodeId || !graph) return [];
+    const neighborIds = new Set<string>();
+    for (const edge of graph.edges) {
+      if (edge.source === selectedNodeId) neighborIds.add(edge.target);
+      if (edge.target === selectedNodeId) neighborIds.add(edge.source);
+    }
+    return graph.nodes.filter((n) => neighborIds.has(n.id));
   }, [selectedNodeId, graph]);
 
   const onInit = useCallback((instance: ReturnType<typeof useReactFlow>) => {
@@ -377,6 +402,21 @@ export function Architecture() {
                   <option value="unresolved">Unresolved</option>
                 </select>
               </label>
+              <label>
+                <span>Edge kind</span>
+                <select
+                  className="architecture-select"
+                  value={edgeKindFilter}
+                  onChange={(event) =>
+                    setEdgeKindFilter(event.target.value as typeof edgeKindFilter)
+                  }
+                >
+                  <option value="all">All</option>
+                  <option value="import">Import</option>
+                  <option value="re_export">Re-export</option>
+                  <option value="symbol_ref">Symbol ref</option>
+                </select>
+              </label>
             </div>
           </Panel>
         </aside>
@@ -520,6 +560,26 @@ export function Architecture() {
                       </li>
                     ))}
                 </ul>
+                {connectedNodes.length > 0 && (
+                  <div className="architecture-node-edges">
+                    <h3 className="architecture-edge-section-title">Connected components</h3>
+                    <ul className="architecture-edge-list">
+                      {connectedNodes.map((node) => (
+                        <li
+                          key={node.id}
+                          className="architecture-edge-item"
+                          onClick={() => {
+                            setSelectedNodeId(node.id);
+                            setFocused(false);
+                          }}
+                          style={{ cursor: "pointer" }}
+                        >
+                          {node.label} <span className="architecture-node-kind">({node.kind})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </Panel>
           </aside>

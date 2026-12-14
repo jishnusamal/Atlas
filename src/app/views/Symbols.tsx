@@ -1,4 +1,4 @@
-import type { ContentHit, SymbolKind, SymbolRow } from "@/lib/tauri/types";
+import type { ContentHit, DependencyGraph, SymbolKind, SymbolRow } from "@/lib/tauri/types";
 import { bridge } from "@/lib/tauri/client";
 import { Panel } from "@/components/Panel";
 import { useApp } from "@/app/AppContext";
@@ -42,6 +42,7 @@ export function Symbols() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [indexing, setIndexing] = useState(false);
+  const [graph, setGraph] = useState<DependencyGraph | null>(null);
   const mountedRef = useRef(true);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -52,6 +53,14 @@ export function Symbols() {
     if (mountedRef.current) {
       if (result.ok) setStatus(result.data ?? null);
       else setError(result.error);
+    }
+  }, [repositoryPath]);
+
+  const loadGraph = useCallback(async () => {
+    if (!repositoryPath) return;
+    const result = await bridge.getDependencyGraph(repositoryPath);
+    if (result.ok) {
+      setGraph(result.data);
     }
   }, [repositoryPath]);
 
@@ -110,11 +119,12 @@ export function Symbols() {
     mountedRef.current = true;
     loadStatus();
     runSearch();
+    loadGraph();
     return () => {
       mountedRef.current = false;
       if (searchRef.current) clearTimeout(searchRef.current);
     };
-  }, [repositoryPath, loadStatus, runSearch]);
+  }, [repositoryPath, loadStatus, runSearch, loadGraph]);
 
   const handleCancel = useCallback(async () => {
     await bridge.cancelIndexing();
@@ -466,7 +476,22 @@ export function Symbols() {
           )}
         </Panel>
 
-        {selectedSymbol && (
+        {selectedSymbol && graph && (
+          <>
+            <SymbolDetailsPanel
+              symbol={selectedSymbol}
+              graph={graph}
+              onOpenSource={() => {
+                handleSelect({
+                  repositoryPath: repositoryPath,
+                  relativePath: selectedSymbol.filePath,
+                  line: selectedSymbol.startLine,
+                });
+              }}
+            />
+          </>
+        )}
+        {selectedSymbol && !graph && (
           <SymbolDetailsPanel
             symbol={selectedSymbol}
             onOpenSource={() => {
@@ -485,11 +510,26 @@ export function Symbols() {
 
 function SymbolDetailsPanel({
   symbol,
+  graph,
   onOpenSource,
 }: {
   symbol: SymbolRow;
+  graph?: DependencyGraph | null;
   onOpenSource: () => void;
 }) {
+  const nodeId = `symbol:${symbol.filePath}:${symbol.name}`;
+  const outRefs = graph
+    ? graph.edges.filter((e) => e.source === nodeId && e.kind === "symbol_ref")
+    : [];
+  const inRefs = graph
+    ? graph.edges.filter((e) => e.target === nodeId && e.kind === "symbol_ref")
+    : [];
+  const callerNames = new Set<string>();
+  for (const edge of inRefs) {
+    const node = graph?.nodes.find((n) => n.id === edge.source);
+    if (node?.symbolName) callerNames.add(node.symbolName);
+  }
+
   return (
     <Panel title="Symbol details">
       <dl className="kv">
@@ -525,11 +565,50 @@ function SymbolDetailsPanel({
           <dt>Exported</dt>
           <dd>{symbol.isExport ? "Yes" : "No"}</dd>
         </div>
+        <div className="kv-row">
+          <dt>Incoming refs</dt>
+          <dd>{inRefs.length}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>Outgoing refs</dt>
+          <dd>{outRefs.length}</dd>
+        </div>
+        <div className="kv-row">
+          <dt>Callers</dt>
+          <dd>{callerNames.size}</dd>
+        </div>
       </dl>
+      {graph && inRefs.length > 0 && (
+        <div className="symbols-section">
+          <h3 className="symbols-section-title">Callers</h3>
+          <ul className="symbols-list">
+            {[...callerNames].map((name) => (
+              <li key={name} className="symbols-list-item">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {graph && outRefs.length > 0 && (
+        <div className="symbols-section">
+          <h3 className="symbols-section-title">Outgoing references</h3>
+          <ul className="symbols-list">
+            {outRefs.map((edge) => {
+              const target = graph.nodes.find((n) => n.id === edge.target);
+              return (
+                <li key={edge.id} className="symbols-list-item">
+                  {target?.symbolName ?? edge.target}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       <p className="muted symbols-note">
         Symbols are extracted syntactically (names, locations, parent/container and export status).
-        Type information and relationships are not resolved, so no call-graph or type certainty is
-        implied.
+        Relationships are derived from the static dependency graph; type information and call-graph
+        certainty are not implied.
       </p>
       <button className="button" onClick={onOpenSource}>
         Open source

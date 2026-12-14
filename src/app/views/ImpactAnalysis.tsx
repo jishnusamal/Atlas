@@ -1,4 +1,4 @@
-import type { GraphEdge, SymbolRow } from "@/lib/tauri/types";
+import type { DependencyGraph, SymbolRow } from "@/lib/tauri/types";
 import { bridge } from "@/lib/tauri/client";
 import { Panel } from "@/components/Panel";
 import { useApp } from "@/app/AppContext";
@@ -9,23 +9,20 @@ export function ImpactAnalysis() {
   const [query, setQuery] = useState("");
   const [symbols, setSymbols] = useState<SymbolRow[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<SymbolRow | null>(null);
-  const [graph, setGraph] = useState<{ nodes: any[]; edges: GraphEdge[] } | null>(null);
+  const [graph, setGraph] = useState<DependencyGraph | null>(null);
   const [loading, setLoading] = useState(false);
-  const [graphLoading, setGraphLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadGraph = useCallback(async () => {
     if (!repositoryPath) return;
-    setGraphLoading(true);
     setError(null);
     const result = await bridge.getDependencyGraph(repositoryPath);
     if (result.ok) {
-      setGraph({ nodes: result.data.nodes, edges: result.data.edges });
+      setGraph(result.data);
     } else {
       setError(result.error.message);
     }
-    setGraphLoading(false);
   }, [repositoryPath]);
 
   useEffect(() => {
@@ -76,17 +73,50 @@ export function ImpactAnalysis() {
     setActiveView("explorer");
   }, [selectedSymbol, repositoryPath, setSelectedLocation, setActiveView]);
 
+  const nodeId = useMemo(
+    () => (selectedSymbol ? `symbol:${selectedSymbol.filePath}:${selectedSymbol.name}` : null),
+    [selectedSymbol],
+  );
+
   const incoming = useMemo(() => {
-    if (!selectedSymbol || !graph) return [];
-    const file = selectedSymbol.filePath;
-    return graph.edges.filter((e) => e.target === file || e.target === selectedSymbol.name);
-  }, [selectedSymbol, graph]);
+    if (!nodeId || !graph) return [];
+    return graph.edges.filter((e) => e.target === nodeId);
+  }, [nodeId, graph]);
 
   const outgoing = useMemo(() => {
-    if (!selectedSymbol || !graph) return [];
-    const file = selectedSymbol.filePath;
-    return graph.edges.filter((e) => e.source === file || e.source === selectedSymbol.name);
-  }, [selectedSymbol, graph]);
+    if (!nodeId || !graph) return [];
+    return graph.edges.filter((e) => e.source === nodeId);
+  }, [nodeId, graph]);
+
+  const impactDetails = useMemo(() => {
+    if (!nodeId || !graph) return [];
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const seen = new Set<string>();
+    const details: {
+      name: string;
+      kind: string;
+      filePath: string | null;
+      line: number | null;
+      relationship: string;
+      resolution: string;
+    }[] = [];
+    for (const edge of graph.edges) {
+      if (edge.source !== nodeId && edge.target !== nodeId) continue;
+      const otherId = edge.source === nodeId ? edge.target : edge.source;
+      if (seen.has(otherId)) continue;
+      seen.add(otherId);
+      const node = byId.get(otherId);
+      details.push({
+        name: node?.label ?? otherId,
+        kind: node?.kind ?? "unknown",
+        filePath: node?.filePath ?? null,
+        line: node?.startLine ?? null,
+        relationship: edge.kind,
+        resolution: edge.resolution,
+      });
+    }
+    return details;
+  }, [nodeId, graph]);
 
   const notIndexedNotice = () => (
     <div className="impact-empty">
@@ -153,7 +183,9 @@ export function ImpactAnalysis() {
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {graphLoading && <p className="muted">Loading dependency graph&hellip;</p>}
+      {repositoryPath && !graph && !error && (
+        <p className="muted">Loading dependency graph&hellip;</p>
+      )}
 
       {!selectedSymbol && notIndexedNotice()}
 
@@ -197,36 +229,6 @@ export function ImpactAnalysis() {
                   <div className="metric-label">Direct dependencies</div>
                 </div>
               </div>
-              <div className="impact-sections">
-                <div className="impact-section">
-                  <h3 className="impact-section-title">Direct callers &amp; dependents</h3>
-                  {incoming.length === 0 ? (
-                    <p className="muted">None detected.</p>
-                  ) : (
-                    <ul className="impact-list">
-                      {incoming.map((edge) => (
-                        <li key={edge.id} className="impact-list-item">
-                          {edge.source}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div className="impact-section">
-                  <h3 className="impact-section-title">Direct dependencies</h3>
-                  {outgoing.length === 0 ? (
-                    <p className="muted">None detected.</p>
-                  ) : (
-                    <ul className="impact-list">
-                      {outgoing.map((edge) => (
-                        <li key={edge.id} className="impact-list-item">
-                          {edge.target}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
               <div className="impact-disclaimer">
                 <p className="muted impact-disclaimer-text">
                   Impact analysis is based on available static relationships and cannot guarantee
@@ -237,29 +239,68 @@ export function ImpactAnalysis() {
           </section>
 
           <aside className="impact-right">
-            <Panel title="Relationship graph">
+            <Panel title="Impact details">
+              {impactDetails.length === 0 ? (
+                <p className="muted">No directly connected components detected.</p>
+              ) : (
+                <table className="impact-details-table">
+                  <thead>
+                    <tr>
+                      <th>Component</th>
+                      <th>Type</th>
+                      <th>File</th>
+                      <th>Location</th>
+                      <th>Relationship</th>
+                      <th>Resolution</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {impactDetails.map((item) => (
+                      <tr key={`${item.filePath}:${item.line}:${item.name}`}>
+                        <td>{item.name}</td>
+                        <td>{item.kind}</td>
+                        <td>{item.filePath ?? "&mdash;"}</td>
+                        <td>{item.line != null ? `L${item.line}` : "&mdash;"}</td>
+                        <td>{item.relationship}</td>
+                        <td>{item.resolution}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Panel>
+
+            <Panel title="Relationships">
               <div className="impact-relationships">
                 <div className="impact-relationship-group">
-                  <h4 className="impact-relationship-title">Incoming relationships</h4>
-                  <ul className="impact-relationship-list">
-                    {incoming.map((edge) => (
-                      <li key={edge.id} className="impact-relationship-item">
-                        <span className="impact-relationship-source">{edge.source}</span>
-                        <span className="impact-relationship-kind">{edge.kind}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <h4 className="impact-relationship-title">Incoming</h4>
+                  {incoming.length === 0 ? (
+                    <p className="muted">None detected.</p>
+                  ) : (
+                    <ul className="impact-relationship-list">
+                      {incoming.map((edge) => (
+                        <li key={edge.id} className="impact-relationship-item">
+                          <span className="impact-relationship-source">{edge.source}</span>
+                          <span className="impact-relationship-kind">{edge.kind}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <div className="impact-relationship-group">
-                  <h4 className="impact-relationship-title">Outgoing relationships</h4>
-                  <ul className="impact-relationship-list">
-                    {outgoing.map((edge) => (
-                      <li key={edge.id} className="impact-relationship-item">
-                        <span className="impact-relationship-target">{edge.target}</span>
-                        <span className="impact-relationship-kind">{edge.kind}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <h4 className="impact-relationship-title">Outgoing</h4>
+                  {outgoing.length === 0 ? (
+                    <p className="muted">None detected.</p>
+                  ) : (
+                    <ul className="impact-relationship-list">
+                      {outgoing.map((edge) => (
+                        <li key={edge.id} className="impact-relationship-item">
+                          <span className="impact-relationship-target">{edge.target}</span>
+                          <span className="impact-relationship-kind">{edge.kind}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             </Panel>

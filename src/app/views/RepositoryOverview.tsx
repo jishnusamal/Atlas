@@ -127,6 +127,10 @@ export function RepositoryOverview() {
 
   const topLanguages = languageStats.slice(0, 8);
   const topSymbols = (data.symbol_kind_counts ?? []).slice(0, 6);
+  const kindCountMap = new Map((data.symbol_kind_counts ?? []).map((s) => [s.kind, s.count]));
+  const totalFunctions = kindCountMap.get("function") ?? 0;
+  const totalClasses = kindCountMap.get("class") ?? 0;
+  const totalInterfaces = kindCountMap.get("interface") ?? 0;
 
   return (
     <div className="overview">
@@ -193,6 +197,18 @@ export function RepositoryOverview() {
           <div className="metric">
             <div className="metric-value">{totalDeps.toLocaleString()}</div>
             <div className="metric-label">Dependencies</div>
+          </div>
+          <div className="metric">
+            <div className="metric-value">{totalFunctions.toLocaleString()}</div>
+            <div className="metric-label">Functions</div>
+          </div>
+          <div className="metric">
+            <div className="metric-value">{totalClasses.toLocaleString()}</div>
+            <div className="metric-label">Classes</div>
+          </div>
+          <div className="metric">
+            <div className="metric-value">{totalInterfaces.toLocaleString()}</div>
+            <div className="metric-label">Interfaces</div>
           </div>
           <div className="metric">
             <div className="metric-value">{formatBytes(repo.total_bytes)}</div>

@@ -1,4 +1,4 @@
-import type { SymbolRow } from "@/lib/tauri/types";
+import type { DependencyGraph, FileContent, GraphEdge, SymbolRow } from "@/lib/tauri/types";
 import { bridge } from "@/lib/tauri/client";
 import { Panel } from "@/components/Panel";
 import { RepoTree } from "@/components/RepoTree";
@@ -30,6 +30,9 @@ export function Explorer() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [fileSymbols, setFileSymbols] = useState<SymbolRow[]>([]);
   const [symbolsLoading, setSymbolsLoading] = useState(false);
+  const [fileContent, setFileContent] = useState<FileContent | null>(null);
+  const [contentLoading, setContentLoading] = useState(false);
+  const [graph, setGraph] = useState<DependencyGraph | null>(null);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeRelative = activeTab ?? selectedLocation?.relativePath ?? selectedFile ?? null;
@@ -37,6 +40,10 @@ export function Explorer() {
   const activeFile = activeRelative
     ? (openTabs.find((t) => t.relativePath === activeRelative) ?? { relativePath: activeRelative })
     : null;
+
+  const fileId = `file:${activeRelative ?? ""}`;
+  const inDeps = graph ? graph.edges.filter((e) => e.target === fileId) : [];
+  const outDeps = graph ? graph.edges.filter((e) => e.source === fileId) : [];
 
   const loadFileSymbols = useCallback(
     async (relativePath: string) => {
@@ -52,9 +59,38 @@ export function Explorer() {
     [repositoryPath],
   );
 
+  const loadFileContent = useCallback(
+    async (relativePath: string) => {
+      if (!repositoryPath || !relativePath) return;
+      setContentLoading(true);
+      setFileContent(null);
+      const result = await bridge.readFile(repositoryPath, relativePath);
+      if (result.ok) {
+        setFileContent(result.data);
+      }
+      setContentLoading(false);
+    },
+    [repositoryPath],
+  );
+
+  const loadGraph = useCallback(async () => {
+    if (!repositoryPath) return;
+    const result = await bridge.getDependencyGraph(repositoryPath);
+    if (result.ok) {
+      setGraph(result.data);
+    }
+  }, [repositoryPath]);
+
   useEffect(() => {
-    if (activeRelative) loadFileSymbols(activeRelative);
-  }, [activeRelative, loadFileSymbols]);
+    if (activeRelative) {
+      loadFileSymbols(activeRelative);
+      loadFileContent(activeRelative);
+    }
+  }, [activeRelative, loadFileSymbols, loadFileContent]);
+
+  useEffect(() => {
+    loadGraph();
+  }, [repositoryPath, loadGraph]);
 
   const handleSearchChange = useCallback(
     (next: string) => {
@@ -242,6 +278,10 @@ export function Explorer() {
               relativePath={activeFile.relativePath}
               symbols={fileSymbols}
               symbolsLoading={symbolsLoading}
+              fileContent={fileContent}
+              contentLoading={contentLoading}
+              inDeps={inDeps}
+              outDeps={outDeps}
             />
           </aside>
         )}
@@ -254,16 +294,28 @@ function FileMetaPanel({
   relativePath,
   symbols,
   symbolsLoading,
+  fileContent,
+  contentLoading,
+  inDeps,
+  outDeps,
 }: {
   relativePath: string;
   symbols: SymbolRow[];
   symbolsLoading: boolean;
+  fileContent: FileContent | null;
+  contentLoading: boolean;
+  inDeps: GraphEdge[];
+  outDeps: GraphEdge[];
 }) {
   const imports = symbols.filter((s) => s.kind === "import");
   const exports = symbols.filter((s) => s.kind === "export");
   const functions = symbols.filter((s) => s.kind === "function");
   const classes = symbols.filter((s) => s.kind === "class");
   const interfaces = symbols.filter((s) => s.kind === "interface");
+
+  const sizeBytes = fileContent?.contents.length ?? 0;
+  const lineCount = fileContent?.contents.split("\n").length ?? 0;
+  const language = fileContent?.language;
 
   return (
     <Panel title="File details">
@@ -276,7 +328,15 @@ function FileMetaPanel({
         </div>
         <div className="file-meta-item">
           <div className="file-meta-label">Language</div>
-          <div className="file-meta-value">TypeScript</div>
+          <div className="file-meta-value">{language ?? "TypeScript"}</div>
+        </div>
+        <div className="file-meta-item">
+          <div className="file-meta-label">Size</div>
+          <div className="file-meta-value">{formatBytes(sizeBytes)}</div>
+        </div>
+        <div className="file-meta-item">
+          <div className="file-meta-label">Lines</div>
+          <div className="file-meta-value">{lineCount.toLocaleString()}</div>
         </div>
         <div className="file-meta-item">
           <div className="file-meta-label">Symbols</div>
@@ -289,6 +349,14 @@ function FileMetaPanel({
         <div className="file-meta-item">
           <div className="file-meta-label">Exports</div>
           <div className="file-meta-value">{exports.length}</div>
+        </div>
+        <div className="file-meta-item">
+          <div className="file-meta-label">Incoming deps</div>
+          <div className="file-meta-value">{inDeps.length}</div>
+        </div>
+        <div className="file-meta-item">
+          <div className="file-meta-label">Outgoing deps</div>
+          <div className="file-meta-value">{outDeps.length}</div>
         </div>
       </div>
 
@@ -370,6 +438,48 @@ function FileMetaPanel({
           </ul>
         )}
       </div>
+
+      <div className="file-meta-section">
+        <h3 className="file-meta-section-title">Incoming dependencies</h3>
+        {contentLoading ? (
+          <p className="muted">Loading graph&hellip;</p>
+        ) : inDeps.length === 0 ? (
+          <p className="muted">No incoming dependencies.</p>
+        ) : (
+          <ul className="file-meta-symbol-list">
+            {inDeps.map((edge) => (
+              <li key={edge.id} className="file-meta-symbol-item">
+                {edge.source}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="file-meta-section">
+        <h3 className="file-meta-section-title">Outgoing dependencies</h3>
+        {contentLoading ? (
+          <p className="muted">Loading graph&hellip;</p>
+        ) : outDeps.length === 0 ? (
+          <p className="muted">No outgoing dependencies.</p>
+        ) : (
+          <ul className="file-meta-symbol-list">
+            {outDeps.map((edge) => (
+              <li key={edge.id} className="file-meta-symbol-item">
+                {edge.target}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Panel>
   );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
